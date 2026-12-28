@@ -1,3 +1,29 @@
+# EvalEmulateSurv 0.3.0
+
+## New functions
+
+* `comparestats()` compares summary statistics between the two data sets: the
+  median survival time, the survival probability at given times, the
+  restricted mean survival time, and, when `arm_var` is given, the hazard ratio
+  between treatment arms. It reports the difference and the relative absolute
+  error of each statistic, and the maximum relative absolute error over the
+  strata, arms, and confidence limits, as in Equations (1) and (2) of Zhao et
+  al. (2025).
+* `bootref()` gives a reference for the size of the metrics: the distribution
+  of NAUC, K-S distance, and RMSE between the original data and random draws of
+  patients from the original data, and the percentile of the observed values in
+  that distribution.
+* `summarymulti()` evaluates several emulated data sets against one original
+  data set and reports the mean, SD, minimum, and maximum of the metrics and of
+  the statistics of `comparestats()`.
+* The results of the new functions have `print()` methods for plain text and
+  `kable` output.
+
+## Other changes
+
+* `survival` has moved from Suggests to Imports. It is used only for the Cox
+  model in `comparestats()`.
+
 # EvalEmulateSurv 0.2.0
 
 ## Changes in results

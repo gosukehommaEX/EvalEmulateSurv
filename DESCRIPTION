@@ -1,6 +1,6 @@
 Package: EvalEmulateSurv
 Title: Evaluation of Emulated Survival Individual Patient Data
-Version: 0.2.0
+Version: 0.3.0
 Authors@R:
     person(given   = "Gosuke",
            family  = "Homma",
@@ -13,8 +13,12 @@ Description: Provides tools to evaluate how well emulated individual patient
     implemented: the Normalised Area Under the Curve (NAUC), the
     Kolmogorov-Smirnov (K-S) distance, and the Root Mean Square Error (RMSE).
     Metrics can be computed for the overall population and for subgroups
-    defined by single variables or N-way interaction terms. Results are
-    summarised via a dedicated S3 class with formatted plain-text and kable
+    defined by single variables or N-way interaction terms. Summary statistics
+    (median survival time, survival probabilities, restricted mean survival
+    time, and hazard ratio) are compared by relative absolute errors, the size
+    of the metrics is judged against a bootstrap reference distribution, and
+    several emulated data sets can be evaluated at once. Results are
+    summarised via dedicated S3 classes with formatted plain-text and kable
     output, and via annotated Kaplan-Meier plots.
 License: GPL (>= 2)
 URL: https://github.com/gosukehommaEX/EvalEmulateSurv
@@ -27,13 +31,13 @@ Imports:
     ggplot2 (>= 3.4.0),
     knitr,
     stats,
+    survival,
     tools,
     utils
 Suggests:
     dplyr,
     kableExtra,
     rmarkdown,
-    survival,
     testthat (>= 3.0.0)
 VignetteBuilder: knitr
 Config/testthat/edition: 3

@@ -336,11 +336,10 @@ rmse <- function(data_group1,
   # that each stratum is evaluated over its own full observation range.
   # ---------------------------------------------------------------------------
   .rmse_one <- function(d1, d2) {
-    tau_s  <- if (is.null(tau)) max(d1[[time_var]], d2[[time_var]]) else tau
-    km1    <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau_s)
-    km2    <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau_s)
-    t_eval <- seq(0, tau_s, length.out = n_points)
-    c(rmse = sqrt(mean((.km_eval(km1, t_eval) - .km_eval(km2, t_eval))^2)))
+    tau_s <- if (is.null(tau)) max(d1[[time_var]], d2[[time_var]]) else tau
+    km1   <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau_s)
+    km2   <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau_s)
+    c(rmse = .rmse_value(km1, km2, tau_s, n_points))
   }
 
   # ---------------------------------------------------------------------------

@@ -26,6 +26,11 @@ defined by single variables or N-way interaction terms (e.g., `"SEX:REGION"`).
 Descriptive survival statistics (sample size, event count, median survival
 time with confidence interval) are also provided alongside the metrics.
 
+Summary statistics (median, survival probabilities, RMST, and hazard ratio)
+can be compared between the two data sets, a bootstrap reference shows which
+values of the metrics are expected from random sampling alone, and several
+emulated data sets can be evaluated in one call.
+
 ## Installation
 
 ```r
@@ -45,6 +50,9 @@ remotes::install_github("gosukehommaEX/EvalEmulateSurv", build_vignettes = TRUE)
 | `rmse()` | Root Mean Square Error |
 | `kmplot()` | KM plots with metric annotations |
 | `summarytable()` | Summary table of descriptive statistics and all three metrics by subgroup |
+| `comparestats()` | Comparison of the median, survival probabilities, RMST, and hazard ratio, with relative absolute errors |
+| `bootref()` | Bootstrap reference distribution of the three metrics |
+| `summarymulti()` | Mean, SD, and range of the metrics and statistics over several emulated data sets |
 | `gen_dummy_data()` | Generate dummy IPD for examples and testing |
 
 ## Quick start
@@ -84,7 +92,16 @@ plots <- kmplot(
   ncol         = 3
 )
 plots[["REGION"]]
+
+# Median, 12- and 24-month survival, and RMST in both data sets
+comparestats(grp1_os, grp2_os, times = c(12, 24), tau_rmst = 24)
+
+# Are the metrics larger than expected from random sampling alone?
+bootref(grp1_os, grp2_os, tau = 36, seed = 1)
 ```
+
+`summarymulti()` takes the original IPD and a list of emulated data sets.
+Hazard ratios are compared when `arm_var` names the treatment column.
 
 ## Input data format
 
@@ -106,8 +123,9 @@ time or event are removed with a warning.
 
 ## KM estimation details
 
-`km_est()` is implemented from scratch without relying on the `survival`
-package. It returns:
+`km_est()` is implemented from scratch. The `survival` package is used only
+for the hazard ratio in `comparestats()` (`survival::coxph()`). `km_est()`
+returns:
 
 - KM survival estimates (`surv`) per group
 - Greenwood variance (`var_surv`) and pointwise confidence bands

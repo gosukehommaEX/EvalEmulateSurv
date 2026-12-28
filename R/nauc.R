@@ -327,13 +327,9 @@ nauc <- function(data_group1,
   # Internal helper: NAUC for one stratum
   # ---------------------------------------------------------------------------
   .nauc_one <- function(d1, d2) {
-    km1    <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau)
-    km2    <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau)
-    breaks <- sort(unique(c(km1$time, km2$time, tau)))
-    # Left ends give the exact integral of the right-continuous KM curves
-    t_eval <- if (method_int == "exact") breaks[-length(breaks)] else breaks[-1L]
-    c(nauc = sum(diff(breaks) *
-                   abs(.km_eval(km1, t_eval) - .km_eval(km2, t_eval))) / tau)
+    km1 <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau)
+    km2 <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau)
+    c(nauc = .nauc_value(km1, km2, tau, method_int))
   }
 
   # ---------------------------------------------------------------------------

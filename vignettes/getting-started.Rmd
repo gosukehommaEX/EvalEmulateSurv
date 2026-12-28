@@ -42,8 +42,14 @@ metrics:
 All three metrics compare the KM survival curves estimated from the original
 IPD and the emulated IPD, with smaller values indicating closer agreement. A
 key design principle of this package is that **all KM estimation is
-implemented from scratch** using base R, without relying on the `survival`
-package, making the functions portable and dependency-light.
+implemented from scratch** using base R. The `survival` package is used only
+for the Cox model of `comparestats()`.
+
+Three further functions help to interpret the metrics: `comparestats()`
+compares summary statistics such as the median and the hazard ratio,
+`bootref()` shows which values of the metrics are expected from random
+sampling alone, and `summarymulti()` evaluates several emulated data sets at
+once.
 
 ## Package Setup
 
@@ -611,6 +617,153 @@ print(res_mixed, digits = 3)
 
 ---
 
+# Comparison of Summary Statistics: `comparestats()`
+
+## Purpose
+
+Two KM curves can be close to each other and still give different summary
+statistics. `comparestats()` computes the statistics that are usually reported
+in publications in both data sets and compares them:
+
+- **Median survival time**
+- **Survival probability** $S(t)$ at the times given in `times`
+- **RMST** up to `tau_rmst`, i.e., $\int_0^{\tau} \hat{S}(t)\, dt$
+- **Hazard ratio** between treatment arms (Cox model) when `arm_var` is given
+
+## Relative Absolute Error
+
+For a statistic with the value $g$ in the original and $\tilde{g}$ in the
+emulated IPD, the relative absolute error (RAE) is
+
+$$\mathrm{RAE} = \frac{|g - \tilde{g}|}{|g|}$$
+
+The column `rae_max` is the largest RAE among the estimate and its two
+confidence limits, and the attribute `max_rae` is its maximum over the strata
+and arms. For the median and the hazard ratio, these maxima are the losses in
+Equations (1) and (2) of Zhao et al. (2025).
+
+$S(t)$ and the RMST are `NA` when the requested time is beyond the last
+observed time and the KM curve has not reached 0.
+
+## Usage
+
+```{r}
+res_stats <- comparestats(
+  data_group1   = grp1_os,
+  data_group2   = grp2_os,
+  subgroup_vars = "SEX",
+  times         = c(12, 24),
+  tau_rmst      = 24,
+  label_group1  = "Original",
+  label_group2  = "Emulated"
+)
+print(res_stats, digits = 2)
+```
+
+To compare the hazard ratio, both data sets must contain all treatment arms.
+Here, a second dummy data set plays the role of the emulated two-arm trial:
+
+```{r}
+emu    <- gen_dummy_data(seed = 1)
+emu_os <- emu[emu$TYPE == "OS", ]
+
+res_hr <- comparestats(
+  data_group1  = ipd_os,
+  data_group2  = emu_os,
+  arm_var      = "GROUP",
+  arm_ref      = "2",
+  label_group1 = "Original",
+  label_group2 = "Emulated"
+)
+res_hr[res_hr$statistic == "hr", c("arm", "est_group1", "est_group2", "rae")]
+```
+
+---
+
+# Reference Values for the Metrics: `bootref()`
+
+## Purpose
+
+The metrics depend on the sample size and on the shape of the curves, so no
+fixed threshold separates good from poor emulation. `bootref()` provides a
+reference for the data at hand: it draws data sets of the size of group 2 from
+the patients of group 1 with replacement and computes the metrics between
+group 1 and each of them.
+
+The column `percentile` is the percentage of the reference values that do not
+exceed the observed value:
+
+- A **small** percentile means that the emulated data are closer to the
+  original data than a random draw of patients from the original data would
+  usually be.
+- A percentile **near 100** means that the deviation is larger than this
+  sampling variation explains.
+
+The reference describes sampling from the original data, not a second trial in
+the same population, which would usually give larger values. The percentile is
+a descriptive measure and not a p-value.
+
+## Usage
+
+```{r}
+bootref(
+  data_group1   = grp1_os,
+  data_group2   = grp2_os,
+  tau           = tau_os,
+  subgroup_vars = "SEX",
+  n_boot        = 500,
+  seed          = 1,
+  label_group1  = "Original",
+  label_group2  = "Emulated"
+)
+```
+
+---
+
+# Several Emulated Data Sets: `summarymulti()`
+
+## Purpose
+
+Emulation methods that use random numbers give a different data set in each
+run. `summarymulti()` compares each of them with the original IPD and reports
+the mean, standard deviation, minimum, and maximum of the metrics and of the
+statistics of `comparestats()`. Zhao et al. (2025) report such means over
+repeated simulations in their Table 6. When `arm_var` is given, the metrics are
+computed for each treatment arm as well.
+
+## Usage
+
+`data_list` is a list of data sets or a vector of file paths. When all
+emulated data sets are stored in one `data.frame` with a column for the data
+set number, `split()` gives such a list.
+
+```{r}
+emu_list <- lapply(1:5, function(s) {
+  d <- gen_dummy_data(seed = s)
+  d[d$TYPE == "OS", ]
+})
+
+res_multi <- summarymulti(
+  data_group1  = ipd_os,
+  data_list    = emu_list,
+  tau          = tau_os,
+  times        = 12,
+  arm_var      = "GROUP",
+  arm_ref      = "2",
+  label_group1 = "Original",
+  label_group2 = "Emulated"
+)
+print(res_multi, digits_stats = 2)
+```
+
+The values of each data set are available as well:
+
+```{r}
+head(res_multi$metrics_by_set)
+```
+
+---
+
 # Input Data Formats
 
 All functions accept `data_group1` and `data_group2` in the following
@@ -646,7 +799,7 @@ interpreting metric results.
 
 These values were obtained in specific simulation settings, and the metrics
 depend on the sample size, so they are not thresholds for acceptable
-emulation. The values of Zhao et al. (2025) are means over simulated data
+emulation. Use `bootref()` for a reference based on the data at hand. The values of Zhao et al. (2025) are means over simulated data
 sets. Smaller values indicate better reproduction of the original IPD by the
 emulated data.
 
@@ -667,6 +820,9 @@ emulated data.
 - Zhang, J. Z., Rios, J. D., Pechlivanoglou, T., et al. (2024). SurvdigitizeR:
   an algorithm for automated survival curve digitization. *BMC Medical
   Research Methodology*, 24, 147.
+
+- Efron, B. (1981). Censored data and the bootstrap. *Journal of the American
+  Statistical Association*, 76(374), 312--319.
 
 - Kaplan, E. L. and Meier, P. (1958). Nonparametric estimation from
   incomplete observations. *Journal of the American Statistical Association*,

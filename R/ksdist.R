@@ -302,19 +302,11 @@ ksdist <- function(data_group1,
 
   # ---------------------------------------------------------------------------
   # Internal helper: K-S distance and the time of the maximum gap for one
-  # stratum. t = 0 is included because events can occur at time 0.
+  # stratum
   # ---------------------------------------------------------------------------
   .ks_one <- function(d1, d2) {
-    km1      <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau)
-    km2      <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau)
-    t_eval   <- sort(unique(c(km1$time, km2$time)))
-    abs_diff <- abs(.km_eval(km1, t_eval) - .km_eval(km2, t_eval))
-    ks       <- max(abs_diff)
-    # Tolerance: gaps that are equal in exact arithmetic can differ by a
-    # rounding error, and the first of them is reported
-    tol      <- sqrt(.Machine$double.eps)
-    c(ks        = ks,
-      t_max_gap = if (ks > tol) t_eval[which(abs_diff > ks - tol)[1L]] else NA)
+    .ks_value(.km_stepfun(d1[[time_var]], d1[[event_var]], tau),
+              .km_stepfun(d2[[time_var]], d2[[event_var]], tau))
   }
 
   # ---------------------------------------------------------------------------

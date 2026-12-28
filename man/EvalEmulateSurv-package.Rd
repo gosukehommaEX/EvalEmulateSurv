@@ -11,6 +11,9 @@ reproduces the original IPD for survival endpoints. The main functions are
 \code{\link{summarytable}} and \code{\link{kmplot}}, which combine the
 three metrics computed by \code{\link{nauc}}, \code{\link{ksdist}}, and
 \code{\link{rmse}} with the Kaplan-Meier estimates of \code{\link{km_est}}.
+\code{\link{comparestats}} compares summary statistics,
+\code{\link{bootref}} gives a bootstrap reference for the metrics, and
+\code{\link{summarymulti}} evaluates several emulated data sets.
 }
 \seealso{
 Useful links:

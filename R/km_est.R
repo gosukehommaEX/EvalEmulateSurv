@@ -217,9 +217,7 @@ km_est <- function(data_group1,
                             "data_group1")
   data_group2 <- .check_ipd(load_ipd(data_group2), time_var, event_var,
                             "data_group2")
-  if (!is.numeric(conf_level) || length(conf_level) != 1L ||
-      is.na(conf_level) || conf_level <= 0 || conf_level >= 1)
-    stop("'conf_level' must be a single number in (0, 1).")
+  z <- .check_conf_level(conf_level)
 
   t1 <- data_group1[[time_var]]
   t2 <- data_group2[[time_var]]
@@ -228,7 +226,6 @@ km_est <- function(data_group1,
 
   t_max_obs <- max(t1, t2)
   tau       <- .check_tau(tau, t_max_obs)
-  z         <- qnorm(1 - (1 - conf_level) / 2)
 
   # ---------------------------------------------------------------------------
   # Internal helper: compute descriptive statistics for one group.

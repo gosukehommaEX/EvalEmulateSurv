@@ -30,7 +30,8 @@ text in the console.}
 \code{kable = TRUE}. One of \code{"pipe"} (default, Markdown),
 \code{"simple"}, \code{"latex"}, or \code{"html"}. When
 \code{"html"} and \code{kableExtra} is available, additional styling
-and subgroup row-grouping are applied via \code{kableExtra::pack_rows()}.}
+and subgroup row-grouping are applied via \code{kableExtra::pack_rows()},
+and in an interactive session the table opens in the Viewer.}
 
 \item{...}{Passed to \code{print.data.frame()} when \code{x} is a
 subset of the columns; otherwise ignored.}

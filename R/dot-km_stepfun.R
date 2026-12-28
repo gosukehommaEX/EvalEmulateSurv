@@ -12,9 +12,10 @@
 #' @param z Numeric scalar. Normal quantile for the confidence band.
 #'
 #' @return A \code{data.frame} with columns \code{time} (0 followed by the
-#'   event times), \code{surv} (S(t) on [time[i], time[i + 1])),
-#'   \code{var_surv}, \code{surv_lo}, and \code{surv_hi}. The band is
-#'   \code{NA} where S(t) = 0, because the log transformation is undefined.
+#'   event times), \code{surv} (S(t) from \code{time} up to, but not
+#'   including, the time of the next row), \code{var_surv}, \code{surv_lo},
+#'   and \code{surv_hi}. The band is \code{NA} where S(t) = 0, because the
+#'   log transformation is undefined.
 #'
 #' @noRd
 .km_stepfun <- function(time_vec, event_vec, tau_max, z = qnorm(0.975)) {
