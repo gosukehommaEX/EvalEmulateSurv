@@ -12,7 +12,8 @@ nauc(
   tau = NULL,
   subgroup_var = NULL,
   method_avg = c("weighted", "simple"),
-  include_overall = FALSE
+  include_overall = FALSE,
+  method_int = c("exact", "right")
 )
 }
 \arguments{
@@ -55,6 +56,10 @@ result (\code{subgroup_spec = "Overall"}) is prepended to the output
 in addition to the subgroup results. Ignored when
 \code{subgroup_var = NULL} (overall is always returned in that case).
 Default \code{FALSE}.}
+
+\item{method_int}{Character. How the integral is computed. One of
+\code{"exact"} (exact integral of the step functions, default) or
+\code{"right"} (right-endpoint sum of Zhao et al. 2025).}
 }
 \value{
 A named list with the following components:
@@ -72,6 +77,7 @@ row with \code{subgroup_spec = "Overall"} when
 \code{subgroup_var = NULL}). When \code{include_overall = TRUE},
 the overall row is prepended.}
 \item{\code{method_avg}}{The aggregation method used.}
+\item{\code{method_int}}{The integration method used.}
 \item{\code{tau}}{The truncation time actually used.}
 }
 }
@@ -88,16 +94,39 @@ For \code{.RData} files containing multiple objects, call
 before passing the result here.
 }
 \details{
-The NAUC for a single stratum is estimated using the discrete estimator.
-Let the distinct, ordered event times up to \eqn{\tau} across both groups
-be \eqn{0 = t_{(0)} \le \cdots \le t_{(q)} \le \tau} with
-\eqn{\delta_j = t_{(j)} - t_{(j-1)},\ j \in [q]}. Then:
-
+The NAUC for a single stratum is
 \deqn{
-  \widehat{\mathrm{NAUC}}(\tilde{d}_n \mid d_n) :=
-  \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
-  \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right|
+  \mathrm{NAUC}(\tilde{d}_n \mid d_n) :=
+  \frac{1}{\tau} \int_0^{\tau}
+  \left| \hat{S}(t) - \tilde{S}(t) \right| dt .
 }
+
+Let \eqn{0 = t_{(0)} < \cdots < t_{(q)} = \tau} be 0, the distinct event
+times of both groups up to \eqn{\tau}, and \eqn{\tau} itself, with
+\eqn{\delta_j = t_{(j)} - t_{(j-1)}}. The integral is computed according to
+\code{method_int}:
+
+\strong{Exact integral} (\code{method_int = "exact"}, default). Both KM
+curves are constant on \eqn{[t_{(j-1)}, t_{(j)})}, so the integral equals
+the finite sum
+\deqn{
+  \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
+  \left| \hat{S}(t_{(j-1)}) - \tilde{S}(t_{(j-1)}) \right| .
+}
+This is the area shaded by \code{\link{kmplot}} divided by \eqn{\tau}.
+
+\strong{Right-endpoint sum} (\code{method_int = "right"}). The discrete
+estimator printed in Zhao et al. (2025) evaluates the curves at the right
+end of each interval:
+\deqn{
+  \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
+  \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right| .
+}
+It assigns the gap that opens at \eqn{t_{(j)}} to the interval before
+\eqn{t_{(j)}}. The two versions get closer as the number of events
+increases, but the right-endpoint sum can be several times the exact
+integral when the two curves are close to each other and the sample size is
+small. It is kept to reproduce results obtained with version 0.1.0.
 
 When \code{subgroup_var} is specified, the aggregate across strata is
 controlled by \code{method_avg}:
@@ -142,6 +171,13 @@ When \code{include_overall = TRUE}, the overall population result
 and \code{aggregate} regardless of what \code{subgroup_var} specifies.
 When \code{subgroup_var = NULL}, \code{include_overall} is ignored because
 the overall result is the only result returned.
+
+Rows with a missing subgroup value are left out of that specification. A
+stratum that is empty in one group gets \code{NA} with a warning and is
+left out of the aggregate.
+
+When \code{tau} exceeds the last observed time of a group, the last KM
+estimate of that group is carried forward up to \code{tau}.
 }
 \examples{
 # -------------------------------------------------------------------
@@ -280,8 +316,9 @@ unlink(tmp_multi)
 
 }
 \references{
-Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-patient data from published Kaplan-Meier curves and summary statistics.
+Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+SynthIPD: assumption-lean synthetic individual patient data generation.
+arXiv:2509.16466v1.
 }
 \seealso{
 \code{\link{load_ipd}}, \code{\link{km_est}},

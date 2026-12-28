@@ -13,16 +13,39 @@
 #' before passing the result here.
 #'
 #' @details
-#' The NAUC for a single stratum is estimated using the discrete estimator.
-#' Let the distinct, ordered event times up to \eqn{\tau} across both groups
-#' be \eqn{0 = t_{(0)} \le \cdots \le t_{(q)} \le \tau} with
-#' \eqn{\delta_j = t_{(j)} - t_{(j-1)},\ j \in [q]}. Then:
-#'
+#' The NAUC for a single stratum is
 #' \deqn{
-#'   \widehat{\mathrm{NAUC}}(\tilde{d}_n \mid d_n) :=
-#'   \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
-#'   \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right|
+#'   \mathrm{NAUC}(\tilde{d}_n \mid d_n) :=
+#'   \frac{1}{\tau} \int_0^{\tau}
+#'   \left| \hat{S}(t) - \tilde{S}(t) \right| dt .
 #' }
+#'
+#' Let \eqn{0 = t_{(0)} < \cdots < t_{(q)} = \tau} be 0, the distinct event
+#' times of both groups up to \eqn{\tau}, and \eqn{\tau} itself, with
+#' \eqn{\delta_j = t_{(j)} - t_{(j-1)}}. The integral is computed according to
+#' \code{method_int}:
+#'
+#' \strong{Exact integral} (\code{method_int = "exact"}, default). Both KM
+#' curves are constant on \eqn{[t_{(j-1)}, t_{(j)})}, so the integral equals
+#' the finite sum
+#' \deqn{
+#'   \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
+#'   \left| \hat{S}(t_{(j-1)}) - \tilde{S}(t_{(j-1)}) \right| .
+#' }
+#' This is the area shaded by \code{\link{kmplot}} divided by \eqn{\tau}.
+#'
+#' \strong{Right-endpoint sum} (\code{method_int = "right"}). The discrete
+#' estimator printed in Zhao et al. (2025) evaluates the curves at the right
+#' end of each interval:
+#' \deqn{
+#'   \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
+#'   \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right| .
+#' }
+#' It assigns the gap that opens at \eqn{t_{(j)}} to the interval before
+#' \eqn{t_{(j)}}. The two versions get closer as the number of events
+#' increases, but the right-endpoint sum can be several times the exact
+#' integral when the two curves are close to each other and the sample size is
+#' small. It is kept to reproduce results obtained with version 0.1.0.
 #'
 #' When \code{subgroup_var} is specified, the aggregate across strata is
 #' controlled by \code{method_avg}:
@@ -68,6 +91,13 @@
 #' When \code{subgroup_var = NULL}, \code{include_overall} is ignored because
 #' the overall result is the only result returned.
 #'
+#' Rows with a missing subgroup value are left out of that specification. A
+#' stratum that is empty in one group gets \code{NA} with a warning and is
+#' left out of the aggregate.
+#'
+#' When \code{tau} exceeds the last observed time of a group, the last KM
+#' estimate of that group is carried forward up to \code{tau}.
+#'
 #' @param data_group1  Input for group 1 (e.g., original IPD). Accepted
 #'   formats: a \code{data.frame} or tibble already in memory, a character
 #'   path to a \code{.csv} file, or a character path to an \code{.RData} /
@@ -100,6 +130,9 @@
 #'   in addition to the subgroup results. Ignored when
 #'   \code{subgroup_var = NULL} (overall is always returned in that case).
 #'   Default \code{FALSE}.
+#' @param method_int   Character. How the integral is computed. One of
+#'   \code{"exact"} (exact integral of the step functions, default) or
+#'   \code{"right"} (right-endpoint sum of Zhao et al. 2025).
 #'
 #' @return A named list with the following components:
 #' \describe{
@@ -116,12 +149,14 @@
 #'     \code{subgroup_var = NULL}). When \code{include_overall = TRUE},
 #'     the overall row is prepended.}
 #'   \item{\code{method_avg}}{The aggregation method used.}
+#'   \item{\code{method_int}}{The integration method used.}
 #'   \item{\code{tau}}{The truncation time actually used.}
 #' }
 #'
 #' @references
-#' Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-#' patient data from published Kaplan-Meier curves and summary statistics.
+#' Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+#' SynthIPD: assumption-lean synthetic individual patient data generation.
+#' arXiv:2509.16466v1.
 #'
 #' @seealso \code{\link{load_ipd}}, \code{\link{km_est}},
 #'   \code{\link{ksdist}}, \code{\link{rmse}}
@@ -270,206 +305,50 @@ nauc <- function(data_group1,
                  tau             = NULL,
                  subgroup_var    = NULL,
                  method_avg      = c("weighted", "simple"),
-                 include_overall = FALSE) {
+                 include_overall = FALSE,
+                 method_int      = c("exact", "right")) {
 
   method_avg <- match.arg(method_avg)
+  method_int <- match.arg(method_int)
 
   # ---------------------------------------------------------------------------
-  # Step 1: Load input data via load_ipd()
+  # Step 1: Load and validate the input
   # ---------------------------------------------------------------------------
-  data_group1 <- load_ipd(data_group1)
-  data_group2 <- load_ipd(data_group2)
+  data_group1 <- .check_ipd(load_ipd(data_group1), time_var, event_var,
+                            "data_group1")
+  data_group2 <- .check_ipd(load_ipd(data_group2), time_var, event_var,
+                            "data_group2")
+  specs       <- .make_specs(subgroup_var, include_overall)
+
+  # tau is determined from the overall data (before subsetting)
+  tau <- .check_tau(tau, max(data_group1[[time_var]], data_group2[[time_var]]))
 
   # ---------------------------------------------------------------------------
-  # Internal helper: evaluate KM step function at time t
-  # km_df is the data.frame(time, surv) returned by km_est()
-  # Row i represents S(t) on [time[i], time[i+1])
+  # Internal helper: NAUC for one stratum
   # ---------------------------------------------------------------------------
-  .km_eval <- function(km_df, t) {
-    idx <- findInterval(t, km_df$time)
-    if (idx == 0L) return(1.0)
-    km_df$surv[idx]
+  .nauc_one <- function(d1, d2) {
+    km1    <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau)
+    km2    <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau)
+    breaks <- sort(unique(c(km1$time, km2$time, tau)))
+    # Left ends give the exact integral of the right-continuous KM curves
+    t_eval <- if (method_int == "exact") breaks[-length(breaks)] else breaks[-1L]
+    c(nauc = sum(diff(breaks) *
+                   abs(.km_eval(km1, t_eval) - .km_eval(km2, t_eval))) / tau)
   }
 
   # ---------------------------------------------------------------------------
-  # Internal helper: compute NAUC for one stratum given two KM data.frames
-  #
-  # Uses the discrete estimator from Zhao et al. (2025):
-  #   NAUC = (1/tau) * sum_{j=1}^{q} delta_j * |S1(t_j) - S2(t_j)|
-  # where t_j are the union of distinct time points from both groups,
-  # and delta_j = t_j - t_{j-1}.
+  # Step 2: Compute the metric per stratum and one aggregate per specification
   # ---------------------------------------------------------------------------
-  .nauc_from_km <- function(km1, km2, tau_val) {
-    union_times <- sort(unique(c(km1$time, km2$time)))
-    union_times <- union_times[union_times <= tau_val]
-    union_times <- sort(unique(c(union_times, tau_val)))
-
-    q <- length(union_times)
-    if (q < 2L) return(0)
-
-    delta    <- diff(union_times)
-    t_eval   <- union_times[-1]
-    abs_diff <- abs(
-      sapply(t_eval, function(tt) .km_eval(km1, tt)) -
-        sapply(t_eval, function(tt) .km_eval(km2, tt))
-    )
-    (1 / tau_val) * sum(delta * abs_diff)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: build a stratum character vector for one spec string.
-  #
-  # A spec without ":" is treated as a single column name.
-  # A spec with ":" is split on ":" and interaction() is applied, supporting
-  # N-way interactions (N >= 2) for any number of variables.
-  # Stratum labels are formatted as "v1 / v2 / ..." for interaction terms.
-  # ---------------------------------------------------------------------------
-  .make_strata_col <- function(data, spec) {
-    vars <- trimws(strsplit(spec, ":", fixed = TRUE)[[1]])
-    missing_vars <- vars[!vars %in% names(data)]
-    if (length(missing_vars) > 0L)
-      stop(sprintf(
-        "Variable(s) not found in data: %s",
-        paste(missing_vars, collapse = ", ")
-      ))
-    if (length(vars) == 1L) {
-      as.character(data[[vars]])
-    } else {
-      as.character(interaction(data[, vars, drop = FALSE], sep = " / "))
-    }
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute per-stratum NAUC for one subgroup specification.
-  # Returns a data.frame with columns:
-  #   subgroup_spec, stratum, n_group1, n_group2, n_total, nauc
-  # ---------------------------------------------------------------------------
-  .nauc_one_spec <- function(d1, d2, spec, tau_val) {
-    if (spec == "Overall") {
-      strata_d1 <- rep("Overall", nrow(d1))
-      strata_d2 <- rep("Overall", nrow(d2))
-    } else {
-      strata_d1 <- .make_strata_col(d1, spec)
-      strata_d2 <- .make_strata_col(d2, spec)
-    }
-
-    strata <- sort(unique(c(strata_d1, strata_d2)))
-
-    rows <- lapply(strata, function(s) {
-      sub1 <- d1[strata_d1 == s, ]
-      sub2 <- d2[strata_d2 == s, ]
-      n1   <- nrow(sub1)
-      n2   <- nrow(sub2)
-
-      if (n1 == 0L || n2 == 0L) {
-        warning(sprintf(
-          "Spec '%s', stratum '%s': empty subset in one group. NAUC set to NA.",
-          spec, s
-        ))
-        return(data.frame(subgroup_spec    = spec,
-                          stratum          = as.character(s),
-                          n_group1         = n1,
-                          n_group2         = n2,
-                          n_total          = n1 + n2,
-                          nauc             = NA_real_,
-                          stringsAsFactors = FALSE))
-      }
-
-      km_res   <- km_est(sub1, sub2,
-                         time_var  = time_var,
-                         event_var = event_var,
-                         tau       = tau_val)
-      nauc_val <- .nauc_from_km(km_res$km1, km_res$km2, tau_val = tau_val)
-
-      data.frame(subgroup_spec    = spec,
-                 stratum          = as.character(s),
-                 n_group1         = n1,
-                 n_group2         = n2,
-                 n_total          = n1 + n2,
-                 nauc             = nauc_val,
-                 stringsAsFactors = FALSE)
-    })
-
-    do.call(rbind, rows)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute aggregate NAUC for one specification block.
-  # Returns a single-row data.frame with columns: subgroup_spec, nauc_aggregate
-  # ---------------------------------------------------------------------------
-  .aggregate_one_spec <- function(rows, spec) {
-    agg_val <- if (method_avg == "weighted") {
-      n_grand <- sum(rows$n_total, na.rm = TRUE)
-      sum(rows$n_total * rows$nauc, na.rm = TRUE) / n_grand
-    } else {
-      mean(rows$nauc, na.rm = TRUE)
-    }
-    data.frame(subgroup_spec    = spec,
-               nauc_aggregate   = agg_val,
-               stringsAsFactors = FALSE)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 2: Input validation
-  # ---------------------------------------------------------------------------
-  for (v in c(time_var, event_var)) {
-    if (!v %in% names(data_group1))
-      stop(sprintf("'%s' not found in data_group1.", v))
-    if (!v %in% names(data_group2))
-      stop(sprintf("'%s' not found in data_group2.", v))
-  }
-  if (!is.logical(include_overall) || length(include_overall) != 1L)
-    stop("'include_overall' must be a single logical value (TRUE or FALSE).")
-
-  # ---------------------------------------------------------------------------
-  # Step 3: Determine tau from the overall data (before subsetting)
-  # ---------------------------------------------------------------------------
-  t_all <- c(data_group1[[time_var]], data_group2[[time_var]])
-  if (is.null(tau)) {
-    tau <- max(t_all, na.rm = TRUE)
-  } else {
-    if (!is.numeric(tau) || length(tau) != 1L || tau <= 0)
-      stop("'tau' must be a single positive number.")
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 4: Build list of specifications to process
-  # When subgroup_var = NULL, only "Overall" is processed and
-  # include_overall is ignored.
-  # When subgroup_var is specified and include_overall = TRUE, "Overall"
-  # is prepended to the spec list so the overall result appears first.
-  # ---------------------------------------------------------------------------
-  if (is.null(subgroup_var)) {
-    specs <- "Overall"
-  } else {
-    specs <- if (include_overall) c("Overall", subgroup_var) else subgroup_var
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 5: Compute per-stratum NAUC for each specification and combine
-  # ---------------------------------------------------------------------------
-  all_results <- lapply(specs, function(sp) {
-    .nauc_one_spec(data_group1, data_group2, sp, tau)
-  })
-
-  by_stratum           <- do.call(rbind, all_results)
-  rownames(by_stratum) <- NULL
-
-  # ---------------------------------------------------------------------------
-  # Step 6: Compute one aggregate value per specification
-  # ---------------------------------------------------------------------------
-  agg_rows <- lapply(specs, function(sp) {
-    rows <- by_stratum[by_stratum$subgroup_spec == sp, ]
-    .aggregate_one_spec(rows, sp)
-  })
-
-  aggregate            <- do.call(rbind, agg_rows)
-  rownames(aggregate)  <- NULL
+  by_stratum <- .metric_by_stratum(data_group1, data_group2, specs,
+                                   metric_fun   = .nauc_one,
+                                   metric_names = "nauc",
+                                   metric_label = "NAUC")
 
   list(
     by_stratum = by_stratum,
-    aggregate  = aggregate,
+    aggregate  = .aggregate_strata(by_stratum, "nauc", method_avg),
     method_avg = method_avg,
+    method_int = method_int,
     tau        = tau
   )
 }

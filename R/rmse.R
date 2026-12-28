@@ -82,6 +82,13 @@
 #' When \code{subgroup_var = NULL}, \code{include_overall} is ignored because
 #' the overall result is the only result returned.
 #'
+#' Rows with a missing subgroup value are left out of that specification. A
+#' stratum that is empty in one group gets \code{NA} with a warning and is
+#' left out of the aggregate.
+#'
+#' When \code{tau} exceeds the last observed time of a group, the last KM
+#' estimate of that group is carried forward up to \code{tau}.
+#'
 #' @param data_group1  Input for group 1 (e.g., original IPD, treated as
 #'   ground truth). Accepted formats: a \code{data.frame} or tibble already
 #'   in memory, a character path to a \code{.csv} file, or a character path
@@ -138,12 +145,14 @@
 #' }
 #'
 #' @references
-#' Lang, et al. (2025). RESOLVE-IPD: Reconstruction of Survival data with
-#' Latent Outcomes from published Evidence for Individual Patient Data
-#' meta-analysis.
+#' Lang, L., Zhao, Y., Gao, Q., and Xu, Y. (2025). RESOLVE-IPD: High-Fidelity
+#' Individual Patient Data Reconstruction and Uncertainty-Aware Subgroup
+#' Meta-Analysis. arXiv:2511.01785. Published version: \emph{JCO Precision
+#' Oncology} (2026), 10(11), e2600267, \doi{10.1200/PO-26-00267}.
 #'
-#' Zhang, et al. (2024). SurvdigitizeR: an algorithm for automated survival
-#' curve digitization. BMC Medical Research Methodology, 24:147.
+#' Zhang, J. Z., Rios, J. D., Pechlivanoglou, T., et al. (2024).
+#' SurvdigitizeR: an algorithm for automated survival curve digitization.
+#' BMC Medical Research Methodology, 24, 147.
 #'
 #' @seealso \code{\link{load_ipd}}, \code{\link{km_est}},
 #'   \code{\link{nauc}}, \code{\link{ksdist}}
@@ -309,206 +318,44 @@ rmse <- function(data_group1,
   method_avg <- match.arg(method_avg)
 
   # ---------------------------------------------------------------------------
-  # Step 1: Load input data via load_ipd()
+  # Step 1: Load and validate the input
   # ---------------------------------------------------------------------------
-  data_group1 <- load_ipd(data_group1)
-  data_group2 <- load_ipd(data_group2)
+  data_group1 <- .check_ipd(load_ipd(data_group1), time_var, event_var,
+                            "data_group1")
+  data_group2 <- .check_ipd(load_ipd(data_group2), time_var, event_var,
+                            "data_group2")
+  specs       <- .make_specs(subgroup_var, include_overall)
+  n_points    <- .check_n_points(n_points)
+  if (!is.null(tau))
+    .check_tau(tau, max(data_group1[[time_var]], data_group2[[time_var]]))
 
   # ---------------------------------------------------------------------------
-  # Internal helper: evaluate KM step function at time t
-  # km_df is the data.frame(time, surv) returned by km_est()
-  # Row i represents S(t) on [time[i], time[i+1])
-  # ---------------------------------------------------------------------------
-  .km_eval <- function(km_df, t) {
-    idx <- findInterval(t, km_df$time)
-    if (idx == 0L) return(1.0)
-    km_df$surv[idx]
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute RMSE for one stratum given two KM data.frames
+  # Internal helper: RMSE for one stratum
   #
-  # Evaluates both KM step functions at n_pts evenly spaced time points
-  # from 0 to tau_val, then computes:
-  #   RMSE = sqrt( mean( (S1(t_k) - S2(t_k))^2 ) )
+  # When tau = NULL, the maximum observed time within the stratum is used so
+  # that each stratum is evaluated over its own full observation range.
   # ---------------------------------------------------------------------------
-  .rmse_from_km <- function(km1, km2, tau_val, n_pts) {
-    eval_times <- seq(0, tau_val, length.out = n_pts)
-    s1 <- sapply(eval_times, function(tt) .km_eval(km1, tt))
-    s2 <- sapply(eval_times, function(tt) .km_eval(km2, tt))
-    sqrt(mean((s1 - s2)^2))
+  .rmse_one <- function(d1, d2) {
+    tau_s  <- if (is.null(tau)) max(d1[[time_var]], d2[[time_var]]) else tau
+    km1    <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau_s)
+    km2    <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau_s)
+    t_eval <- seq(0, tau_s, length.out = n_points)
+    c(rmse = sqrt(mean((.km_eval(km1, t_eval) - .km_eval(km2, t_eval))^2)))
   }
 
   # ---------------------------------------------------------------------------
-  # Internal helper: build a stratum character vector for one spec string.
-  #
-  # A spec without ":" is treated as a single column name.
-  # A spec with ":" is split on ":" and interaction() is applied, supporting
-  # N-way interactions (N >= 2) for any number of variables.
-  # Stratum labels are formatted as "v1 / v2 / ..." for interaction terms.
+  # Step 2: Compute the metric per stratum and one aggregate per specification
   # ---------------------------------------------------------------------------
-  .make_strata_col <- function(data, spec) {
-    vars <- trimws(strsplit(spec, ":", fixed = TRUE)[[1]])
-    missing_vars <- vars[!vars %in% names(data)]
-    if (length(missing_vars) > 0L)
-      stop(sprintf(
-        "Variable(s) not found in data: %s",
-        paste(missing_vars, collapse = ", ")
-      ))
-    if (length(vars) == 1L) {
-      as.character(data[[vars]])
-    } else {
-      as.character(interaction(data[, vars, drop = FALSE], sep = " / "))
-    }
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute per-stratum RMSE for one specification.
-  # Returns a data.frame with columns:
-  #   subgroup_spec, stratum, n_group1, n_group2, n_total, rmse
-  # ---------------------------------------------------------------------------
-  .rmse_one_spec <- function(d1, d2, spec, tau_user, n_pts) {
-    if (spec == "Overall") {
-      strata_d1 <- rep("Overall", nrow(d1))
-      strata_d2 <- rep("Overall", nrow(d2))
-    } else {
-      strata_d1 <- .make_strata_col(d1, spec)
-      strata_d2 <- .make_strata_col(d2, spec)
-    }
-
-    strata <- sort(unique(c(strata_d1, strata_d2)))
-
-    rows <- lapply(strata, function(s) {
-      sub1 <- d1[strata_d1 == s, ]
-      sub2 <- d2[strata_d2 == s, ]
-      n1   <- nrow(sub1)
-      n2   <- nrow(sub2)
-
-      if (n1 == 0L || n2 == 0L) {
-        warning(sprintf(
-          "Spec '%s', stratum '%s': empty subset in one group. RMSE set to NA.",
-          spec, s
-        ))
-        return(data.frame(subgroup_spec    = spec,
-                          stratum          = as.character(s),
-                          n_group1         = n1,
-                          n_group2         = n2,
-                          n_total          = n1 + n2,
-                          rmse             = NA_real_,
-                          stringsAsFactors = FALSE))
-      }
-
-      # When tau = NULL, use the maximum observed time within the stratum so
-      # that each stratum is evaluated over its own full observation range.
-      # This makes the per-stratum RMSE consistent with the value displayed
-      # in the corresponding kmplot() panel, which receives only stratum data.
-      tau_s <- if (is.null(tau_user)) {
-        max(c(sub1[[time_var]], sub2[[time_var]]), na.rm = TRUE)
-      } else {
-        tau_user
-      }
-
-      km_res   <- km_est(sub1, sub2,
-                         time_var  = time_var,
-                         event_var = event_var,
-                         tau       = tau_s)
-      rmse_val <- .rmse_from_km(km_res$km1, km_res$km2,
-                                tau_val = tau_s,
-                                n_pts   = n_pts)
-
-      data.frame(subgroup_spec    = spec,
-                 stratum          = as.character(s),
-                 n_group1         = n1,
-                 n_group2         = n2,
-                 n_total          = n1 + n2,
-                 rmse             = rmse_val,
-                 stringsAsFactors = FALSE)
-    })
-
-    do.call(rbind, rows)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute aggregate RMSE for one specification.
-  # Returns a single-row data.frame with columns: subgroup_spec, rmse_aggregate
-  # ---------------------------------------------------------------------------
-  .aggregate_one_spec <- function(rows, spec) {
-    agg_val <- if (method_avg == "weighted") {
-      n_grand <- sum(rows$n_total, na.rm = TRUE)
-      sum(rows$n_total * rows$rmse, na.rm = TRUE) / n_grand
-    } else {
-      mean(rows$rmse, na.rm = TRUE)
-    }
-    data.frame(subgroup_spec   = spec,
-               rmse_aggregate  = agg_val,
-               stringsAsFactors = FALSE)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 2: Input validation
-  # ---------------------------------------------------------------------------
-  for (v in c(time_var, event_var)) {
-    if (!v %in% names(data_group1))
-      stop(sprintf("'%s' not found in data_group1.", v))
-    if (!v %in% names(data_group2))
-      stop(sprintf("'%s' not found in data_group2.", v))
-  }
-  if (!is.numeric(n_points) || length(n_points) != 1L || n_points < 2L)
-    stop("'n_points' must be a single integer >= 2.")
-  if (!is.logical(include_overall) || length(include_overall) != 1L)
-    stop("'include_overall' must be a single logical value (TRUE or FALSE).")
-
-  # ---------------------------------------------------------------------------
-  # Step 3: Validate tau if explicitly provided
-  # When tau = NULL, the upper limit is determined per stratum inside
-  # .rmse_one_spec() from the subsetted data.
-  # ---------------------------------------------------------------------------
-  if (!is.null(tau)) {
-    if (!is.numeric(tau) || length(tau) != 1L || tau <= 0)
-      stop("'tau' must be a single positive number.")
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 4: Build list of specifications to process
-  # When subgroup_var = NULL, only "Overall" is processed and
-  # include_overall is ignored.
-  # When subgroup_var is specified and include_overall = TRUE, "Overall"
-  # is prepended to the spec list so the overall result appears first.
-  # ---------------------------------------------------------------------------
-  if (is.null(subgroup_var)) {
-    specs <- "Overall"
-  } else {
-    specs <- if (include_overall) c("Overall", subgroup_var) else subgroup_var
-  }
-
-  n_pts_i <- as.integer(n_points)
-
-  # ---------------------------------------------------------------------------
-  # Step 5: Compute per-stratum RMSE for each specification and combine
-  # ---------------------------------------------------------------------------
-  all_results <- lapply(specs, function(sp) {
-    .rmse_one_spec(data_group1, data_group2, sp, tau, n_pts_i)
-  })
-
-  by_stratum           <- do.call(rbind, all_results)
-  rownames(by_stratum) <- NULL
-
-  # ---------------------------------------------------------------------------
-  # Step 6: Compute one aggregate value per specification
-  # ---------------------------------------------------------------------------
-  agg_rows <- lapply(specs, function(sp) {
-    rows <- by_stratum[by_stratum$subgroup_spec == sp, ]
-    .aggregate_one_spec(rows, sp)
-  })
-
-  aggregate            <- do.call(rbind, agg_rows)
-  rownames(aggregate)  <- NULL
+  by_stratum <- .metric_by_stratum(data_group1, data_group2, specs,
+                                   metric_fun   = .rmse_one,
+                                   metric_names = "rmse",
+                                   metric_label = "RMSE")
 
   list(
     by_stratum = by_stratum,
-    aggregate  = aggregate,
+    aggregate  = .aggregate_strata(by_stratum, "rmse", method_avg),
     method_avg = method_avg,
     tau_input  = tau,
-    n_points   = n_pts_i
+    n_points   = n_points
   )
 }

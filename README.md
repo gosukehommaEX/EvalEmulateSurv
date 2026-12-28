@@ -17,8 +17,8 @@ Kaplan-Meier survival curves:
 
 | Metric | Measures |
 |--------|----------|
-| **NAUC** | Average absolute deviation over a truncation window |
-| **KS distance** | Maximum (worst-case) absolute deviation |
+| **NAUC** | Average absolute deviation over `[0, tau]` |
+| **K-S distance** | Maximum (worst-case) absolute deviation over `[0, tau]` |
 | **RMSE** | Outlier-sensitive deviation over the full observation range |
 
 All metrics can be computed for the overall population and for subgroups
@@ -101,6 +101,9 @@ to one endpoint before passing to any function:
 ipd_os <- ipd[ipd$TYPE == "OS", ]
 ```
 
+The event column must be coded 1 = event, 0 = censored. Rows with a missing
+time or event are removed with a warning.
+
 ## KM estimation details
 
 `km_est()` is implemented from scratch without relying on the `survival`
@@ -111,7 +114,16 @@ package. It returns:
   (`surv_lo`, `surv_hi`) using the log transformation -- equivalent to
   `survival::survfit(conf.type = "log")`
 - Descriptive statistics per group (`desc1`, `desc2`): sample size, event
-  count, event rate, median survival time and its confidence interval
+  count, event rate, median survival time and its confidence interval, with
+  the conventions of `quantile()` for `survival::survfit` objects
+
+## NAUC and the shaded area
+
+By default (`method_int = "exact"`), `nauc()` returns the exact integral of the
+absolute difference between the two KM step functions divided by `tau`, that
+is, the area shaded by `kmplot()` divided by `tau`. The right-endpoint sum of
+Zhao et al. (2025), used in version 0.1.0, is available with
+`method_int = "right"`.
 
 ## Documentation
 
@@ -128,4 +140,4 @@ vignette("getting-started", package = "EvalEmulateSurv")
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+GPL (>= 2).

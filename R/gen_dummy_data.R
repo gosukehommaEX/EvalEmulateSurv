@@ -8,27 +8,34 @@
 #' for package documentation and unit testing.
 #'
 #' @details
-#' For each combination of endpoint and treatment group, survival times are
+#' For each combination of endpoint and treatment group, observed times are
 #' generated independently from an exponential distribution with the
 #' corresponding rate parameter. Event indicators are drawn from a Bernoulli
-#' distribution with probability \code{event_prob}. Covariate values (SEX,
+#' distribution with probability \code{event_prob}, independently of the
+#' observed times. The event hazard is therefore \code{event_prob} times the
+#' rate. OS and PFS are generated independently, so that PFS can exceed OS
+#' for the same patient. Covariate values (SEX,
 #' REGION) are assigned by simple random sampling with replacement using the
 #' proportions specified in \code{sex_prob} and \code{region_prob}.
 #'
 #' The returned data frame has one row per patient per endpoint. The
 #' \code{TYPE} column distinguishes the two endpoints (\code{"OS"} and
 #' \code{"PFS"}), enabling downstream functions (\code{km_est()},
-#' \code{nauc()}, \code{ks_distance()}, \code{rmse()}) to be applied
+#' \code{nauc()}, \code{ksdist()}, \code{rmse()}) to be applied
 #' after filtering by \code{TYPE}.
 #'
 #' @param n_drug     Integer. Number of patients in group 1.
 #'   Default \code{80}.
 #' @param n_control  Integer. Number of patients in group 2.
 #'   Default \code{80}.
-#' @param rate_os_drug     Numeric. Exponential rate for OS in group 1. Default \code{0.030}.
-#' @param rate_os_control  Numeric. Exponential rate for OS in group 2. Default \code{0.042}.
-#' @param rate_pfs_drug    Numeric. Exponential rate for PFS in group 1. Default \code{0.055}.
-#' @param rate_pfs_control Numeric. Exponential rate for PFS in group 2. Default \code{0.075}.
+#' @param rate_os_drug     Numeric. Exponential rate of the
+#'   observed OS time in group 1. Default \code{0.030}.
+#' @param rate_os_control  Numeric. Exponential rate of the
+#'   observed OS time in group 2. Default \code{0.042}.
+#' @param rate_pfs_drug    Numeric. Exponential rate of the
+#'   observed PFS time in group 1. Default \code{0.055}.
+#' @param rate_pfs_control Numeric. Exponential rate of the
+#'   observed PFS time in group 2. Default \code{0.075}.
 #' @param event_prob Numeric in \code{[0, 1]}. Probability that an event
 #'   (not censoring) occurred. Applied identically across all groups and
 #'   endpoints. Default \code{0.85}.
@@ -59,8 +66,6 @@
 #'   \item{\code{REGION}}{Character. Geographic region: \code{"US"},
 #'     \code{"EU"}, or \code{"OTHERS"}.}
 #' }
-#'
-#' @import stats
 #'
 #' @examples
 #' # Default settings

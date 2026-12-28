@@ -67,14 +67,7 @@ orig <- load_ipd(ipd[ipd$GROUP == "1" & ipd$TYPE == "OS", ])
 class(orig)  # "data.frame"
 
 # -------------------------------------------------------------------
-# 2. In-memory data.frame (same as tibble input)
-# -------------------------------------------------------------------
-ipd_df  <- gen_dummy_data()
-orig_df <- load_ipd(ipd_df[ipd_df$GROUP == "1" & ipd_df$TYPE == "OS", ])
-class(orig_df)  # "data.frame"
-
-# -------------------------------------------------------------------
-# 3. CSV file
+# 2. CSV file
 # -------------------------------------------------------------------
 tmp_csv <- tempfile(fileext = ".csv")
 write.csv(gen_dummy_data(), tmp_csv, row.names = FALSE)
@@ -83,7 +76,7 @@ head(ipd_csv)
 unlink(tmp_csv)
 
 # -------------------------------------------------------------------
-# 4. RData file containing a single object
+# 3. RData file containing a single object
 # -------------------------------------------------------------------
 tmp_rda <- tempfile(fileext = ".RData")
 ipd_orig <- gen_dummy_data()
@@ -93,11 +86,11 @@ head(ipd_rda)
 unlink(tmp_rda)
 
 # -------------------------------------------------------------------
-# 5. RData file containing multiple objects (rdata_object required)
+# 4. RData file containing multiple objects (rdata_object required)
 # -------------------------------------------------------------------
 tmp_rda2 <- tempfile(fileext = ".RData")
-ipd_drug    <- gen_dummy_data()[gen_dummy_data()$GROUP == "1", ]
-ipd_control <- gen_dummy_data()[gen_dummy_data()$GROUP == "2", ]
+ipd_drug    <- ipd[ipd$GROUP == "1", ]
+ipd_control <- ipd[ipd$GROUP == "2", ]
 save(ipd_drug, ipd_control, file = tmp_rda2)
 orig_multi <- load_ipd(tmp_rda2, rdata_object = "ipd_drug")
 head(orig_multi)

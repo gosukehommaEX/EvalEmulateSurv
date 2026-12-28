@@ -162,6 +162,13 @@ When \code{include_overall = TRUE}, the overall population result
 and \code{aggregate} regardless of what \code{subgroup_var} specifies.
 When \code{subgroup_var = NULL}, \code{include_overall} is ignored because
 the overall result is the only result returned.
+
+Rows with a missing subgroup value are left out of that specification. A
+stratum that is empty in one group gets \code{NA} with a warning and is
+left out of the aggregate.
+
+When \code{tau} exceeds the last observed time of a group, the last KM
+estimate of that group is carried forward up to \code{tau}.
 }
 \examples{
 # -------------------------------------------------------------------
@@ -311,12 +318,14 @@ unlink(tmp_multi)
 
 }
 \references{
-Lang, et al. (2025). RESOLVE-IPD: Reconstruction of Survival data with
-Latent Outcomes from published Evidence for Individual Patient Data
-meta-analysis.
+Lang, L., Zhao, Y., Gao, Q., and Xu, Y. (2025). RESOLVE-IPD: High-Fidelity
+Individual Patient Data Reconstruction and Uncertainty-Aware Subgroup
+Meta-Analysis. arXiv:2511.01785. Published version: \emph{JCO Precision
+Oncology} (2026), 10(11), e2600267, \doi{10.1200/PO-26-00267}.
 
-Zhang, et al. (2024). SurvdigitizeR: an algorithm for automated survival
-curve digitization. BMC Medical Research Methodology, 24:147.
+Zhang, J. Z., Rios, J. D., Pechlivanoglou, T., et al. (2024).
+SurvdigitizeR: an algorithm for automated survival curve digitization.
+BMC Medical Research Methodology, 24, 147.
 }
 \seealso{
 \code{\link{load_ipd}}, \code{\link{km_est}},

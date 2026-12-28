@@ -65,7 +65,8 @@ produced this row, or \code{"Overall"}),
 \code{stratum} (stratum label within that specification),
 \code{n_group1}, \code{n_group2}, \code{n_total},
 \code{ks} (K-S distance), and
-\code{t_max_gap} (time point achieving the maximum gap).}
+\code{t_max_gap} (first time point achieving the maximum gap;
+\code{NA} when the two curves are identical).}
 \item{\code{aggregate}}{A \code{data.frame} with columns
 \code{subgroup_spec} and \code{ks_aggregate}, giving one aggregate
 value per element of \code{subgroup_var} (or a single row with
@@ -94,9 +95,11 @@ both groups be \eqn{0 = t_{(0)} \le \cdots \le t_{(q)} \le \tau}. Then:
 
 \deqn{
   \widehat{KS}(\tilde{d}_n \mid d_n) :=
-  \max_{1 \le j \le q}
+  \max_{0 \le j \le q}
   \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right|
 }
+Because both curves are step functions, this maximum equals the supremum
+over \eqn{[0, \tau]}.
 
 When \code{subgroup_var} is specified, the aggregate across strata is
 controlled by \code{method_avg}:
@@ -145,6 +148,13 @@ When \code{include_overall = TRUE}, the overall population result
 and \code{aggregate} regardless of what \code{subgroup_var} specifies.
 When \code{subgroup_var = NULL}, \code{include_overall} is ignored because
 the overall result is the only result returned.
+
+Rows with a missing subgroup value are left out of that specification. A
+stratum that is empty in one group gets \code{NA} with a warning and is
+left out of the aggregate.
+
+When \code{tau} exceeds the last observed time of a group, the last KM
+estimate of that group is carried forward up to \code{tau}.
 }
 \examples{
 # -------------------------------------------------------------------
@@ -283,8 +293,9 @@ unlink(tmp_multi)
 
 }
 \references{
-Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-patient data from published Kaplan-Meier curves and summary statistics.
+Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+SynthIPD: assumption-lean synthetic individual patient data generation.
+arXiv:2509.16466v1.
 }
 \seealso{
 \code{\link{load_ipd}}, \code{\link{km_est}},

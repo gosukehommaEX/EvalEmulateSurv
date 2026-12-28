@@ -1,25 +1,22 @@
-# Suppress R CMD check NOTEs for ggplot2 aes() column name variables
-# used inside .build_plot(). These are data column names, not global vars.
-utils::globalVariables(c("xmin", "xmax", "ymin", "ymax",
-                         "surv", "group", "x_annot", "label"))
-
 #' Kaplan-Meier Plot with NAUC, K-S Distance, and RMSE Annotation
 #'
 #' @description
 #' Draws Kaplan-Meier survival curves for two groups and annotates each panel
 #' with NAUC, K-S distance, and RMSE. When \code{subgroup_var} is specified,
 #' one panel is produced per stratum via \code{facet_wrap()}, and optionally
-#' one for the overall population via \code{include_overall}. This function
-#' supersedes the former \code{kmplot_by_subgroup()} function.
+#' one for the overall population via \code{include_overall}.
 #'
 #' @details
 #' For each panel the following steps are performed:
 #' \enumerate{
-#'   \item KM step functions are estimated via \code{\link{km_est}} twice:
-#'     once up to \code{tau} (for the ribbon and NAUC / K-S metrics) and
-#'     once over the full observation range (for plotting).
+#'   \item The KM curve of each group is drawn from 0 to the last observed
+#'     time of that group (event or censoring).
 #'   \item The area between the two KM curves from 0 to \code{tau} is shaded
 #'     using exact rectangles derived from the step-function change points.
+#'     With \code{nauc_method_int = "exact"} (default), the shaded area
+#'     equals \eqn{\tau \times \mathrm{NAUC}}. When \code{tau} exceeds the
+#'     last observed time of a group, the last KM estimate of that group is
+#'     carried forward in the shaded area, as in the metrics.
 #'   \item A vertical dashed line marks the time of the maximum K-S gap
 #'     within \eqn{[0, \tau]}.
 #'   \item NAUC and K-S distance are computed over \eqn{[0, \tau]} via
@@ -71,7 +68,8 @@ utils::globalVariables(c("xmin", "xmax", "ymin", "ymax",
 #'   shaded ribbon, NAUC, and K-S distance. KM curves are plotted over the
 #'   full observation range regardless of this value. RMSE is always computed
 #'   over the full observation range of each panel. If \code{NULL} (default),
-#'   the maximum observed time across both groups is used.
+#'   the maximum observed time across both groups in the whole data is used
+#'   for all panels, as in \code{\link{nauc}} and \code{\link{ksdist}}.
 #' @param subgroup_var      Character vector or \code{NULL}. Each element is
 #'   either a single column name (e.g., \code{"SEX"}) or an interaction term
 #'   using \code{":"} as separator (e.g., \code{"SEX:REGION"}). N-way
@@ -97,6 +95,9 @@ utils::globalVariables(c("xmin", "xmax", "ymin", "ymax",
 #'   \code{theme_bw()}. Default \code{14}.
 #' @param metrics_text_size Numeric scalar. Font size (in ggplot2 units) for
 #'   the annotation text block. Default \code{3}.
+#' @param nauc_method_int   Character. How the NAUC integral is computed. One
+#'   of \code{"exact"} (default) or \code{"right"}. Passed to
+#'   \code{\link{nauc}}.
 #'
 #' @return A named list of \code{ggplot} objects. When
 #'   \code{subgroup_var = NULL}, the list has a single element named
@@ -105,17 +106,17 @@ utils::globalVariables(c("xmin", "xmax", "ymin", "ymax",
 #'   specification string. The list is returned invisibly.
 #'
 #' @references
-#' Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-#' patient data from published Kaplan-Meier curves and summary statistics.
+#' Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+#' SynthIPD: assumption-lean synthetic individual patient data generation.
+#' arXiv:2509.16466v1.
 #'
-#' Lang, et al. (2025). RESOLVE-IPD: Reconstruction of Survival data with
-#' Latent Outcomes from published Evidence for Individual Patient Data
-#' meta-analysis.
+#' Lang, L., Zhao, Y., Gao, Q., and Xu, Y. (2025). RESOLVE-IPD: High-Fidelity
+#' Individual Patient Data Reconstruction and Uncertainty-Aware Subgroup
+#' Meta-Analysis. arXiv:2511.01785. Published version: \emph{JCO Precision
+#' Oncology} (2026), 10(11), e2600267, \doi{10.1200/PO-26-00267}.
 #'
 #' @seealso \code{\link{load_ipd}}, \code{\link{km_est}}, \code{\link{nauc}},
 #'   \code{\link{ksdist}}, \code{\link{rmse}}
-#'
-#' @import ggplot2
 #'
 #' @examples
 #' # -------------------------------------------------------------------
@@ -233,40 +234,29 @@ kmplot <- function(data_group1,
                    color_group1      = "#004C97",
                    color_group2      = "#F0B323",
                    base_size         = 14,
-                   metrics_text_size = 3) {
+                   metrics_text_size = 3,
+                   nauc_method_int   = c("exact", "right")) {
+
+  nauc_method_int <- match.arg(nauc_method_int)
 
   # ---------------------------------------------------------------------------
-  # Step 1: Load input data via load_ipd()
+  # Step 1: Load and validate the input
   # ---------------------------------------------------------------------------
-  data_group1 <- load_ipd(data_group1)
-  data_group2 <- load_ipd(data_group2)
+  data_group1 <- .check_ipd(load_ipd(data_group1), time_var, event_var,
+                            "data_group1")
+  data_group2 <- .check_ipd(load_ipd(data_group2), time_var, event_var,
+                            "data_group2")
+  # The Overall panel is added inside each plot, not as a separate plot
+  specs       <- .make_specs(subgroup_var, include_overall)
+  if (!is.null(subgroup_var)) specs <- unique(subgroup_var)
+  n_points    <- .check_n_points(n_points)
+  if (identical(label_group1, label_group2))
+    stop("'label_group1' and 'label_group2' must be different.")
 
-  # ---------------------------------------------------------------------------
-  # Step 2: Input validation
-  # ---------------------------------------------------------------------------
-  for (v in c(time_var, event_var)) {
-    if (!v %in% names(data_group1))
-      stop(sprintf("'%s' not found in data_group1.", v))
-    if (!v %in% names(data_group2))
-      stop(sprintf("'%s' not found in data_group2.", v))
-  }
-  if (!is.logical(include_overall) || length(include_overall) != 1L)
-    stop("'include_overall' must be a single logical value (TRUE or FALSE).")
-  if (!is.numeric(n_points) || length(n_points) != 1L || n_points < 2L)
-    stop("'n_points' must be a single integer >= 2.")
-  if (!is.null(tau)) {
-    if (!is.numeric(tau) || length(tau) != 1L || tau <= 0)
-      stop("'tau' must be a single positive number.")
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: evaluate KM step function at time t
-  # ---------------------------------------------------------------------------
-  .km_eval <- function(km_df, t) {
-    idx <- findInterval(t, km_df$time)
-    if (idx == 0L) return(1.0)
-    km_df$surv[idx]
-  }
+  # tau and the x-axis are common to all panels
+  t_max_obs    <- max(data_group1[[time_var]], data_group2[[time_var]])
+  tau          <- .check_tau(tau, t_max_obs)
+  x_max_global <- max(t_max_obs, tau)
 
   # ---------------------------------------------------------------------------
   # Internal helper: build ribbon rectangles within [0, tau_val]
@@ -301,8 +291,7 @@ kmplot <- function(data_group1,
     sep    <- ": "
     indent <- paste(rep(" ", nchar(l_ks) + nchar(sep)), collapse = "")
     paste(
-      paste0(l_tau,  sep, formatC(tau_val,   format = "f", digits = 0,
-                                  width = 6)),
+      paste0(l_tau,  sep, formatC(.format_number(tau_val), width = 6)),
       paste0(l_nauc, sep, formatC(nauc_val,  format = "f", digits = 4,
                                   width = 6)),
       paste0(l_ks,   sep, formatC(ks_val,    format = "f", digits = 4,
@@ -317,21 +306,17 @@ kmplot <- function(data_group1,
   }
 
   # ---------------------------------------------------------------------------
-  # Internal helper: build a stratum character vector for one spec string.
-  # Specs without ":" are single column names; specs with ":" are N-way
-  # interaction terms. Stratum labels use " / " as separator.
+  # Internal helper: step curve data of one group in one panel, extended to
+  # the last observed time of the group
   # ---------------------------------------------------------------------------
-  .make_strata_col <- function(data, spec) {
-    vars         <- trimws(strsplit(spec, ":", fixed = TRUE)[[1]])
-    missing_vars <- vars[!vars %in% names(data)]
-    if (length(missing_vars) > 0L)
-      stop(sprintf("Variable(s) not found in data: %s",
-                   paste(missing_vars, collapse = ", ")))
-    if (length(vars) == 1L) {
-      as.character(data[[vars]])
-    } else {
-      as.character(interaction(data[, vars, drop = FALSE], sep = " / "))
-    }
+  .step_data <- function(d, group, stratum) {
+    t_last <- max(d[[time_var]])
+    km     <- .km_stepfun(d[[time_var]], d[[event_var]], t_last)
+    data.frame(time    = c(km$time, t_last),
+               surv    = c(km$surv, km$surv[nrow(km)]),
+               group   = group,
+               stratum = stratum,
+               stringsAsFactors = FALSE)
   }
 
   # ---------------------------------------------------------------------------
@@ -344,27 +329,14 @@ kmplot <- function(data_group1,
   # ---------------------------------------------------------------------------
   .build_plot <- function(spec) {
 
-    # Determine stratum labels for each observation
-    if (spec == "Overall") {
-      strata_d1 <- rep("Overall", nrow(data_group1))
-      strata_d2 <- rep("Overall", nrow(data_group2))
-    } else {
-      strata_d1 <- .make_strata_col(data_group1, spec)
-      strata_d2 <- .make_strata_col(data_group2, spec)
-    }
+    panels <- .split_strata(data_group1, data_group2, spec)
 
-    strata <- sort(unique(c(strata_d1, strata_d2)))
-
-    # Prepend Overall stratum when include_overall = TRUE and spec != "Overall"
+    # Prepend the Overall panel when include_overall = TRUE
     if (spec != "Overall" && include_overall) {
-      strata <- c("Overall", strata)
+      panels <- c(list(Overall = list(d1 = data_group1, d2 = data_group2)),
+                  panels)
     }
-
-    # Global x-axis upper limit: max t_max_obs across all strata in this plot
-    x_max_global <- max(
-      c(data_group1[[time_var]], data_group2[[time_var]]),
-      na.rm = TRUE
-    )
+    strata <- names(panels)
 
     # Build per-stratum data for step curves, ribbons, and annotations
     step_list   <- list()
@@ -372,40 +344,29 @@ kmplot <- function(data_group1,
     annot_list  <- list()
 
     for (s in strata) {
-      if (s == "Overall") {
-        d1 <- data_group1
-        d2 <- data_group2
-      } else {
-        d1 <- data_group1[strata_d1 == s, ]
-        d2 <- data_group2[strata_d2 == s, ]
-      }
+      d1 <- panels[[s]]$d1
+      d2 <- panels[[s]]$d2
 
       if (nrow(d1) == 0L || nrow(d2) == 0L) {
         warning(sprintf(
           "Spec '%s', stratum '%s': empty subset in one group. Panel skipped.",
           spec, s
-        ))
+        ), call. = FALSE)
         next
       }
 
-      t_max_obs <- max(c(d1[[time_var]], d2[[time_var]]), na.rm = TRUE)
-      tau_s     <- if (is.null(tau)) t_max_obs else tau
-
-      # KM for ribbon / metrics (restricted to tau_s)
-      km_tau  <- km_est(d1, d2, time_var = time_var,
-                        event_var = event_var, tau = tau_s)
-      # KM for plotting (full range)
-      km_full <- km_est(d1, d2, time_var = time_var,
-                        event_var = event_var, tau = t_max_obs)
-
-      # Metrics
-      res_nauc <- nauc(d1, d2, time_var = time_var,
-                       event_var = event_var, tau = tau_s)
-      res_ks   <- ksdist(d1, d2, time_var = time_var,
-                         event_var = event_var, tau = tau_s)
-      res_rmse <- rmse(d1, d2, time_var = time_var,
-                       event_var = event_var, tau = NULL,
-                       n_points = as.integer(n_points))
+      # Metrics. tau has already been checked against the whole data, so the
+      # warning for a tau beyond the follow-up of this stratum is suppressed.
+      suppressWarnings({
+        res_nauc <- nauc(d1, d2, time_var = time_var,
+                         event_var = event_var, tau = tau,
+                         method_int = nauc_method_int)
+        res_ks   <- ksdist(d1, d2, time_var = time_var,
+                           event_var = event_var, tau = tau)
+        res_rmse <- rmse(d1, d2, time_var = time_var,
+                         event_var = event_var, tau = NULL,
+                         n_points = n_points)
+      })
 
       nauc_val  <- res_nauc$aggregate$nauc_aggregate[1]
       ks_val    <- res_ks$aggregate$ks_aggregate[1]
@@ -413,21 +374,15 @@ kmplot <- function(data_group1,
       rmse_val  <- res_rmse$aggregate$rmse_aggregate[1]
 
       # Step curve data (full range)
-      step_list[[s]] <- rbind(
-        data.frame(time    = km_full$km1$time,
-                   surv    = km_full$km1$surv,
-                   group   = label_group1,
-                   stratum = s,
-                   stringsAsFactors = FALSE),
-        data.frame(time    = km_full$km2$time,
-                   surv    = km_full$km2$surv,
-                   group   = label_group2,
-                   stratum = s,
-                   stringsAsFactors = FALSE)
-      )
+      step_list[[s]] <- rbind(.step_data(d1, label_group1, s),
+                              .step_data(d2, label_group2, s))
 
       # Ribbon data
-      rects <- .build_ribbon_rects(km_tau$km1, km_tau$km2, tau_s)
+      rects <- .build_ribbon_rects(
+        .km_stepfun(d1[[time_var]], d1[[event_var]], tau),
+        .km_stepfun(d2[[time_var]], d2[[event_var]], tau),
+        tau
+      )
       if (!is.null(rects)) {
         rects$stratum    <- s
         ribbon_list[[s]] <- rects
@@ -438,7 +393,7 @@ kmplot <- function(data_group1,
         stratum   = s,
         t_max_gap = t_max_gap,
         x_annot   = x_max_global,
-        label     = .make_annot_text(tau_s, nauc_val, ks_val,
+        label     = .make_annot_text(tau, nauc_val, ks_val,
                                      t_max_gap, rmse_val),
         stringsAsFactors = FALSE
       )
@@ -478,12 +433,11 @@ kmplot <- function(data_group1,
         linewidth = 0.8
       ) +
       ggplot2::geom_vline(
-        data     = annot_df,
-        mapping  = ggplot2::aes(xintercept = t_max_gap),
-        linetype = "dashed",
-        colour   = "grey30",
-        linewidth = 0.6,
-        inherit.aes = FALSE
+        data      = annot_df[!is.na(annot_df$t_max_gap), ],
+        mapping   = ggplot2::aes(xintercept = t_max_gap),
+        linetype  = "dashed",
+        colour    = "grey30",
+        linewidth = 0.6
       ) +
       ggplot2::geom_text(
         data    = annot_df,
@@ -515,12 +469,7 @@ kmplot <- function(data_group1,
   }
 
   # ---------------------------------------------------------------------------
-  # Step 3: Build list of specifications to process
-  # ---------------------------------------------------------------------------
-  specs <- if (is.null(subgroup_var)) "Overall" else subgroup_var
-
-  # ---------------------------------------------------------------------------
-  # Step 4: Build one ggplot per specification and return as named list
+  # Step 2: Build one ggplot per specification and return as named list
   # ---------------------------------------------------------------------------
   plot_list        <- lapply(specs, .build_plot)
   names(plot_list) <- specs

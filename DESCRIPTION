@@ -1,38 +1,40 @@
 Package: EvalEmulateSurv
 Title: Evaluation of Emulated Survival Individual Patient Data
-Version: 0.1.0
+Version: 0.2.0
 Authors@R:
-    person(given  = "Gosuke",
-           family = "Homma",
-           role   = c("aut", "cre"),
-           email  = "my.name.is.gosuke@gmail.com")
+    person(given   = "Gosuke",
+           family  = "Homma",
+           role    = c("aut", "cre"),
+           email   = "my.name.is.gosuke@gmail.com",
+           comment = c(ORCID = "0000-0002-6854-5627"))
 Description: Provides tools to evaluate how well emulated individual patient
     data (IPD) reproduces the original IPD in terms of survival endpoints.
-    Three complementary metrics are implemented: the Normalised Area Under the
-    Curve (NAUC), the Kolmogorov-Smirnov (K-S) distance, and the Root Mean
-    Square Error (RMSE) between Kaplan-Meier survival curves. Metrics can be
-    computed for the overall population and for subgroups defined by single
-    variables or N-way interaction terms. Results are summarised via a
-    dedicated S3 class with formatted plain-text and kable output.
-License: MIT + file LICENSE
+    Three complementary metrics between Kaplan-Meier survival curves are
+    implemented: the Normalised Area Under the Curve (NAUC), the
+    Kolmogorov-Smirnov (K-S) distance, and the Root Mean Square Error (RMSE).
+    Metrics can be computed for the overall population and for subgroups
+    defined by single variables or N-way interaction terms. Results are
+    summarised via a dedicated S3 class with formatted plain-text and kable
+    output, and via annotated Kaplan-Meier plots.
+License: GPL (>= 2)
 URL: https://github.com/gosukehommaEX/EvalEmulateSurv
 BugReports: https://github.com/gosukehommaEX/EvalEmulateSurv/issues
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.3
 Depends:
     R (>= 4.1.0)
 Imports:
-    ggplot2,
+    ggplot2 (>= 3.4.0),
     knitr,
+    stats,
     tools,
     utils
 Suggests:
     dplyr,
     kableExtra,
-    patchwork,
+    rmarkdown,
     survival,
-    testthat (>= 3.0.0),
-    rmarkdown
+    testthat (>= 3.0.0)
 VignetteBuilder: knitr
 Config/testthat/edition: 3
+Config/roxygen2/version: 8.0.0

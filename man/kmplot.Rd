@@ -19,7 +19,8 @@ kmplot(
   color_group1 = "#004C97",
   color_group2 = "#F0B323",
   base_size = 14,
-  metrics_text_size = 3
+  metrics_text_size = 3,
+  nauc_method_int = c("exact", "right")
 )
 }
 \arguments{
@@ -44,7 +45,8 @@ Default \code{"TIME"}.}
 shaded ribbon, NAUC, and K-S distance. KM curves are plotted over the
 full observation range regardless of this value. RMSE is always computed
 over the full observation range of each panel. If \code{NULL} (default),
-the maximum observed time across both groups is used.}
+the maximum observed time across both groups in the whole data is used
+for all panels, as in \code{\link{nauc}} and \code{\link{ksdist}}.}
 
 \item{subgroup_var}{Character vector or \code{NULL}. Each element is
 either a single column name (e.g., \code{"SEX"}) or an interaction term
@@ -80,6 +82,10 @@ Default \code{"#F0B323"} (amber).}
 
 \item{metrics_text_size}{Numeric scalar. Font size (in ggplot2 units) for
 the annotation text block. Default \code{3}.}
+
+\item{nauc_method_int}{Character. How the NAUC integral is computed. One
+of \code{"exact"} (default) or \code{"right"}. Passed to
+\code{\link{nauc}}.}
 }
 \value{
 A named list of \code{ggplot} objects. When
@@ -92,17 +98,19 @@ specification string. The list is returned invisibly.
 Draws Kaplan-Meier survival curves for two groups and annotates each panel
 with NAUC, K-S distance, and RMSE. When \code{subgroup_var} is specified,
 one panel is produced per stratum via \code{facet_wrap()}, and optionally
-one for the overall population via \code{include_overall}. This function
-supersedes the former \code{kmplot_by_subgroup()} function.
+one for the overall population via \code{include_overall}.
 }
 \details{
 For each panel the following steps are performed:
 \enumerate{
-\item KM step functions are estimated via \code{\link{km_est}} twice:
-once up to \code{tau} (for the ribbon and NAUC / K-S metrics) and
-once over the full observation range (for plotting).
+\item The KM curve of each group is drawn from 0 to the last observed
+time of that group (event or censoring).
 \item The area between the two KM curves from 0 to \code{tau} is shaded
 using exact rectangles derived from the step-function change points.
+With \code{nauc_method_int = "exact"} (default), the shaded area
+equals \eqn{\tau \times \mathrm{NAUC}}. When \code{tau} exceeds the
+last observed time of a group, the last KM estimate of that group is
+carried forward in the shaded area, as in the metrics.
 \item A vertical dashed line marks the time of the maximum K-S gap
 within \eqn{[0, \tau]}.
 \item NAUC and K-S distance are computed over \eqn{[0, \tau]} via
@@ -240,12 +248,14 @@ plots_pfs[["SEX"]]
 
 }
 \references{
-Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-patient data from published Kaplan-Meier curves and summary statistics.
+Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+SynthIPD: assumption-lean synthetic individual patient data generation.
+arXiv:2509.16466v1.
 
-Lang, et al. (2025). RESOLVE-IPD: Reconstruction of Survival data with
-Latent Outcomes from published Evidence for Individual Patient Data
-meta-analysis.
+Lang, L., Zhao, Y., Gao, Q., and Xu, Y. (2025). RESOLVE-IPD: High-Fidelity
+Individual Patient Data Reconstruction and Uncertainty-Aware Subgroup
+Meta-Analysis. arXiv:2511.01785. Published version: \emph{JCO Precision
+Oncology} (2026), 10(11), e2600267, \doi{10.1200/PO-26-00267}.
 }
 \seealso{
 \code{\link{load_ipd}}, \code{\link{km_est}}, \code{\link{nauc}},

@@ -29,7 +29,8 @@ formats as \code{data_group1}. Must contain columns specified by
 Default \code{"TIME"}.}
 
 \item{event_var}{Character. Name of the event indicator column
-(1 = event, 0 = censored). Default \code{"EVENT"}.}
+(1 = event, 0 = censored; logical is also accepted). Any other coding
+raises an error. Default \code{"EVENT"}.}
 
 \item{tau}{Numeric scalar. Truncation time. KM estimates are
 computed up to \code{tau}. If \code{NULL} (default), the maximum
@@ -85,7 +86,7 @@ dependency on external survival packages.
 The returned step function represents \eqn{\hat{S}(t)} on the
 half-open interval \eqn{[t_{(j)}, t_{(j+1)})}, i.e., the survival
 probability is constant between consecutive event times and drops
-at each event time (left-continuous convention).
+at each event time (right-continuous step function).
 
 \strong{Greenwood variance and pointwise confidence band:}
 
@@ -102,15 +103,25 @@ scale (same as \code{survival::survfit} with \code{conf.type = "log"}):
   z_{\alpha/2} \frac{\sqrt{\widehat{\mathrm{Var}}(\hat{S}(t))}}
   {\hat{S}(t)}\right)
 }
+The band is \code{NA} where \eqn{\hat{S}(t) = 0}, because the log
+transformation is undefined there.
 
 \strong{Median survival time and CI:}
 
 The median is the smallest \eqn{t} such that \eqn{\hat{S}(t) \le 0.5}.
-The CI for the median is the range of times where the pointwise confidence
-band crosses 0.5: \code{ci_lower} is the smallest \eqn{t} where the lower
-band \eqn{\le 0.5}, and \code{ci_upper} is the smallest \eqn{t} where the
-upper band \eqn{\le 0.5}. \code{NA} is returned when a bound is not
-estimable within the observed range.
+When \eqn{\hat{S}(t)} is exactly 0.5 over an interval, the midpoint of the
+interval is returned. The CI limits are obtained in the same way from the
+pointwise confidence band: \code{ci_lower} from the lower band and
+\code{ci_upper} from the upper band. \code{NA} is returned when 0.5 is not
+reached within the observed range. These conventions are those of
+\code{quantile()} for \code{survival::survfit} objects. The two differ only
+when the upper band is not monotone, which can happen in the tail of a
+small sample: \code{ci_upper} is then the first time the band reaches 0.5,
+while \code{quantile()} can return a later time.
+
+\strong{Missing values:}
+
+Rows with a missing time or event indicator are removed with a warning.
 }
 \examples{
 # -------------------------------------------------------------------

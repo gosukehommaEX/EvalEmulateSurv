@@ -19,9 +19,11 @@
 #'
 #' \deqn{
 #'   \widehat{KS}(\tilde{d}_n \mid d_n) :=
-#'   \max_{1 \le j \le q}
+#'   \max_{0 \le j \le q}
 #'   \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right|
 #' }
+#' Because both curves are step functions, this maximum equals the supremum
+#' over \eqn{[0, \tau]}.
 #'
 #' When \code{subgroup_var} is specified, the aggregate across strata is
 #' controlled by \code{method_avg}:
@@ -71,6 +73,13 @@
 #' When \code{subgroup_var = NULL}, \code{include_overall} is ignored because
 #' the overall result is the only result returned.
 #'
+#' Rows with a missing subgroup value are left out of that specification. A
+#' stratum that is empty in one group gets \code{NA} with a warning and is
+#' left out of the aggregate.
+#'
+#' When \code{tau} exceeds the last observed time of a group, the last KM
+#' estimate of that group is carried forward up to \code{tau}.
+#'
 #' @param data_group1  Input for group 1 (e.g., original IPD). Accepted
 #'   formats: a \code{data.frame} or tibble already in memory, a character
 #'   path to a \code{.csv} file, or a character path to an \code{.RData} /
@@ -112,7 +121,8 @@
 #'     \code{stratum} (stratum label within that specification),
 #'     \code{n_group1}, \code{n_group2}, \code{n_total},
 #'     \code{ks} (K-S distance), and
-#'     \code{t_max_gap} (time point achieving the maximum gap).}
+#'     \code{t_max_gap} (first time point achieving the maximum gap;
+#'     \code{NA} when the two curves are identical).}
 #'   \item{\code{aggregate}}{A \code{data.frame} with columns
 #'     \code{subgroup_spec} and \code{ks_aggregate}, giving one aggregate
 #'     value per element of \code{subgroup_var} (or a single row with
@@ -123,8 +133,9 @@
 #' }
 #'
 #' @references
-#' Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-#' patient data from published Kaplan-Meier curves and summary statistics.
+#' Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+#' SynthIPD: assumption-lean synthetic individual patient data generation.
+#' arXiv:2509.16466v1.
 #'
 #' @seealso \code{\link{load_ipd}}, \code{\link{km_est}},
 #'   \code{\link{nauc}}, \code{\link{rmse}}
@@ -278,202 +289,45 @@ ksdist <- function(data_group1,
   method_avg <- match.arg(method_avg)
 
   # ---------------------------------------------------------------------------
-  # Step 1: Load input data via load_ipd()
+  # Step 1: Load and validate the input
   # ---------------------------------------------------------------------------
-  data_group1 <- load_ipd(data_group1)
-  data_group2 <- load_ipd(data_group2)
+  data_group1 <- .check_ipd(load_ipd(data_group1), time_var, event_var,
+                            "data_group1")
+  data_group2 <- .check_ipd(load_ipd(data_group2), time_var, event_var,
+                            "data_group2")
+  specs       <- .make_specs(subgroup_var, include_overall)
+
+  # tau is determined from the overall data (before subsetting)
+  tau <- .check_tau(tau, max(data_group1[[time_var]], data_group2[[time_var]]))
 
   # ---------------------------------------------------------------------------
-  # Internal helper: evaluate KM step function at time t
-  # km_df is the data.frame(time, surv) returned by km_est()
-  # Row i represents S(t) on [time[i], time[i+1])
+  # Internal helper: K-S distance and the time of the maximum gap for one
+  # stratum. t = 0 is included because events can occur at time 0.
   # ---------------------------------------------------------------------------
-  .km_eval <- function(km_df, t) {
-    idx <- findInterval(t, km_df$time)
-    if (idx == 0L) return(1.0)
-    km_df$surv[idx]
+  .ks_one <- function(d1, d2) {
+    km1      <- .km_stepfun(d1[[time_var]], d1[[event_var]], tau)
+    km2      <- .km_stepfun(d2[[time_var]], d2[[event_var]], tau)
+    t_eval   <- sort(unique(c(km1$time, km2$time)))
+    abs_diff <- abs(.km_eval(km1, t_eval) - .km_eval(km2, t_eval))
+    ks       <- max(abs_diff)
+    # Tolerance: gaps that are equal in exact arithmetic can differ by a
+    # rounding error, and the first of them is reported
+    tol      <- sqrt(.Machine$double.eps)
+    c(ks        = ks,
+      t_max_gap = if (ks > tol) t_eval[which(abs_diff > ks - tol)[1L]] else NA)
   }
 
   # ---------------------------------------------------------------------------
-  # Internal helper: compute K-S distance for one stratum given two KM
-  # data.frames returned by km_est()
-  #
-  # Uses the discrete estimator from Zhao et al. (2025):
-  #   KS = max_{j=1,...,q} |S1(t_j) - S2(t_j)|
-  # where t_j are the union of distinct time points within (0, tau_val].
-  # t = 0 is excluded because S1(0) = S2(0) = 1 always gives a gap of 0.
-  # Also returns t_max_gap: the time point achieving the maximum gap.
+  # Step 2: Compute the metric per stratum and one aggregate per specification
   # ---------------------------------------------------------------------------
-  .ks_from_km <- function(km1, km2, tau_val) {
-    union_times <- sort(unique(c(km1$time, km2$time)))
-    union_times <- union_times[union_times > 0 & union_times <= tau_val]
-
-    if (length(union_times) == 0L)
-      return(list(ks = 0, t_max_gap = NA_real_))
-
-    abs_diff <- abs(
-      sapply(union_times, function(tt) .km_eval(km1, tt)) -
-        sapply(union_times, function(tt) .km_eval(km2, tt))
-    )
-    max_idx <- which.max(abs_diff)
-    list(ks = abs_diff[max_idx], t_max_gap = union_times[max_idx])
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: build a stratum character vector for one spec string.
-  #
-  # A spec without ":" is treated as a single column name.
-  # A spec with ":" is split on ":" and interaction() is applied, supporting
-  # N-way interactions (N >= 2) for any number of variables.
-  # Stratum labels are formatted as "v1 / v2 / ..." for interaction terms.
-  # ---------------------------------------------------------------------------
-  .make_strata_col <- function(data, spec) {
-    vars <- trimws(strsplit(spec, ":", fixed = TRUE)[[1]])
-    missing_vars <- vars[!vars %in% names(data)]
-    if (length(missing_vars) > 0L)
-      stop(sprintf(
-        "Variable(s) not found in data: %s",
-        paste(missing_vars, collapse = ", ")
-      ))
-    if (length(vars) == 1L) {
-      as.character(data[[vars]])
-    } else {
-      as.character(interaction(data[, vars, drop = FALSE], sep = " / "))
-    }
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute per-stratum K-S distance for one specification.
-  # Returns a data.frame with columns:
-  #   subgroup_spec, stratum, n_group1, n_group2, n_total, ks, t_max_gap
-  # ---------------------------------------------------------------------------
-  .ks_one_spec <- function(d1, d2, spec, tau_val) {
-    if (spec == "Overall") {
-      strata_d1 <- rep("Overall", nrow(d1))
-      strata_d2 <- rep("Overall", nrow(d2))
-    } else {
-      strata_d1 <- .make_strata_col(d1, spec)
-      strata_d2 <- .make_strata_col(d2, spec)
-    }
-
-    strata <- sort(unique(c(strata_d1, strata_d2)))
-
-    rows <- lapply(strata, function(s) {
-      sub1 <- d1[strata_d1 == s, ]
-      sub2 <- d2[strata_d2 == s, ]
-      n1   <- nrow(sub1)
-      n2   <- nrow(sub2)
-
-      if (n1 == 0L || n2 == 0L) {
-        warning(sprintf(
-          "Spec '%s', stratum '%s': empty subset in one group. KS set to NA.",
-          spec, s
-        ))
-        return(data.frame(subgroup_spec    = spec,
-                          stratum          = as.character(s),
-                          n_group1         = n1,
-                          n_group2         = n2,
-                          n_total          = n1 + n2,
-                          ks               = NA_real_,
-                          t_max_gap        = NA_real_,
-                          stringsAsFactors = FALSE))
-      }
-
-      km_res <- km_est(sub1, sub2,
-                       time_var  = time_var,
-                       event_var = event_var,
-                       tau       = tau_val)
-      res    <- .ks_from_km(km_res$km1, km_res$km2, tau_val = tau_val)
-
-      data.frame(subgroup_spec    = spec,
-                 stratum          = as.character(s),
-                 n_group1         = n1,
-                 n_group2         = n2,
-                 n_total          = n1 + n2,
-                 ks               = res$ks,
-                 t_max_gap        = res$t_max_gap,
-                 stringsAsFactors = FALSE)
-    })
-
-    do.call(rbind, rows)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Internal helper: compute aggregate K-S distance for one specification.
-  # Returns a single-row data.frame with columns: subgroup_spec, ks_aggregate
-  # ---------------------------------------------------------------------------
-  .aggregate_one_spec <- function(rows, spec) {
-    agg_val <- if (method_avg == "weighted") {
-      n_grand <- sum(rows$n_total, na.rm = TRUE)
-      sum(rows$n_total * rows$ks, na.rm = TRUE) / n_grand
-    } else {
-      mean(rows$ks, na.rm = TRUE)
-    }
-    data.frame(subgroup_spec    = spec,
-               ks_aggregate     = agg_val,
-               stringsAsFactors = FALSE)
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 2: Input validation
-  # ---------------------------------------------------------------------------
-  for (v in c(time_var, event_var)) {
-    if (!v %in% names(data_group1))
-      stop(sprintf("'%s' not found in data_group1.", v))
-    if (!v %in% names(data_group2))
-      stop(sprintf("'%s' not found in data_group2.", v))
-  }
-  if (!is.logical(include_overall) || length(include_overall) != 1L)
-    stop("'include_overall' must be a single logical value (TRUE or FALSE).")
-
-  # ---------------------------------------------------------------------------
-  # Step 3: Determine tau from the overall data (before subsetting)
-  # ---------------------------------------------------------------------------
-  t_all <- c(data_group1[[time_var]], data_group2[[time_var]])
-  if (is.null(tau)) {
-    tau <- max(t_all, na.rm = TRUE)
-  } else {
-    if (!is.numeric(tau) || length(tau) != 1L || tau <= 0)
-      stop("'tau' must be a single positive number.")
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 4: Build list of specifications to process
-  # When subgroup_var = NULL, only "Overall" is processed and
-  # include_overall is ignored.
-  # When subgroup_var is specified and include_overall = TRUE, "Overall"
-  # is prepended to the spec list so the overall result appears first.
-  # ---------------------------------------------------------------------------
-  if (is.null(subgroup_var)) {
-    specs <- "Overall"
-  } else {
-    specs <- if (include_overall) c("Overall", subgroup_var) else subgroup_var
-  }
-
-  # ---------------------------------------------------------------------------
-  # Step 5: Compute per-stratum K-S distance for each specification and combine
-  # ---------------------------------------------------------------------------
-  all_results <- lapply(specs, function(sp) {
-    .ks_one_spec(data_group1, data_group2, sp, tau)
-  })
-
-  by_stratum           <- do.call(rbind, all_results)
-  rownames(by_stratum) <- NULL
-
-  # ---------------------------------------------------------------------------
-  # Step 6: Compute one aggregate value per specification
-  # ---------------------------------------------------------------------------
-  agg_rows <- lapply(specs, function(sp) {
-    rows <- by_stratum[by_stratum$subgroup_spec == sp, ]
-    .aggregate_one_spec(rows, sp)
-  })
-
-  aggregate            <- do.call(rbind, agg_rows)
-  rownames(aggregate)  <- NULL
+  by_stratum <- .metric_by_stratum(data_group1, data_group2, specs,
+                                   metric_fun   = .ks_one,
+                                   metric_names = c("ks", "t_max_gap"),
+                                   metric_label = "KS")
 
   list(
     by_stratum = by_stratum,
-    aggregate  = aggregate,
+    aggregate  = .aggregate_strata(by_stratum, "ks", method_avg),
     method_avg = method_avg,
     tau        = tau
   )

@@ -17,7 +17,8 @@ summarytable(
   label_group2 = "g2",
   nauc_method_avg = c("weighted", "simple"),
   ks_method_avg = c("simple", "weighted"),
-  rmse_method_avg = c("simple", "weighted")
+  rmse_method_avg = c("simple", "weighted"),
+  nauc_method_int = c("exact", "right")
 )
 }
 \arguments{
@@ -73,6 +74,10 @@ or \code{"weighted"}. Passed to \code{\link{ksdist}}.}
 \item{rmse_method_avg}{Character. Aggregation method for RMSE across
 strata. One of \code{"simple"} (default) or \code{"weighted"}.
 Passed to \code{\link{rmse}}.}
+
+\item{nauc_method_int}{Character. How the NAUC integral is computed. One
+of \code{"exact"} (default) or \code{"right"}. Passed to
+\code{\link{nauc}}.}
 }
 \value{
 An object of class \code{c("EvalMetrics", "data.frame")} with one
@@ -87,10 +92,10 @@ row per stratum per subgroup specification. Columns:
 \item{\code{events_group1}}{Number of events in group 1.}
 \item{\code{events_group2}}{Number of events in group 2.}
 \item{\code{median_group1}}{Median survival time for group 1.}
-\item{\code{median_ci_group1}}{95\\% CI for median of group 1 as a
+\item{\code{median_ci_group1}}{CI for the median of group 1 as a
 character string \code{"[lower, upper]"}.}
 \item{\code{median_group2}}{Median survival time for group 2.}
-\item{\code{median_ci_group2}}{95\\% CI for median of group 2 as a
+\item{\code{median_ci_group2}}{CI for the median of group 2 as a
 character string \code{"[lower, upper]"}.}
 \item{\code{nauc}}{NAUC value for that stratum.}
 \item{\code{ks}}{K-S distance value for that stratum.}
@@ -108,7 +113,7 @@ subgroup specification. \code{NA} for the \code{"Overall"} block.}
 \description{
 Computes three evaluation metrics -- NAUC, Kolmogorov-Smirnov (K-S)
 distance, and RMSE -- together with descriptive survival statistics
-(sample size, event count, median survival time with 95\\% CI) for the
+(sample size, event count, median survival time with CI) for the
 overall population and for each level of one or more subgroup variables.
 Results are returned as an object of class \code{EvalMetrics}, which
 inherits from \code{data.frame} and has a dedicated \code{print()} method
@@ -116,9 +121,11 @@ for formatted console output.
 }
 \details{
 Each metric is computed by calling \code{\link{nauc}},
-\code{\link{ksdist}}, and \code{\link{rmse}} respectively with
-\code{include_overall = TRUE}, so the overall population result is always
-prepended to each subgroup block.
+\code{\link{ksdist}}, and \code{\link{rmse}}. The overall population is
+always the first block, followed by one block per element of
+\code{subgroup_vars}. A stratum that is empty in one group is skipped with
+a warning, and rows with a missing subgroup value are left out of that
+specification.
 
 NAUC and K-S distance are computed over \eqn{[0, \tau]}. RMSE is always
 computed over the full observation range of each stratum (\code{tau = NULL}
@@ -143,7 +150,8 @@ The returned object has class \code{c("EvalMetrics", "data.frame")} and
 can be used as a plain \code{data.frame} in all downstream operations.
 Calling \code{print()} on it renders a formatted table grouped by
 \code{subgroup_spec}, with descriptive statistics and metric values
-side by side.
+side by side. A subset of its columns is printed as a plain
+\code{data.frame}.
 }
 \examples{
 # -------------------------------------------------------------------
@@ -241,13 +249,14 @@ as.data.frame(res_pfs)
 
 }
 \references{
-Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual
-patient data from published Kaplan-Meier curves and summary statistics.
-arXiv:2509.16466.
+Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+SynthIPD: assumption-lean synthetic individual patient data generation.
+arXiv:2509.16466v1.
 
-Lang, L. et al. (2025). RESOLVE-IPD: High-Fidelity Individual Patient
-Data Reconstruction and Uncertainty-Aware Subgroup Meta-Analysis.
-arXiv:2511.01785.
+Lang, L., Zhao, Y., Gao, Q., and Xu, Y. (2025). RESOLVE-IPD: High-Fidelity
+Individual Patient Data Reconstruction and Uncertainty-Aware Subgroup
+Meta-Analysis. arXiv:2511.01785. Published version: \emph{JCO Precision
+Oncology} (2026), 10(11), e2600267, \doi{10.1200/PO-26-00267}.
 }
 \seealso{
 \code{\link{load_ipd}}, \code{\link{km_est}}, \code{\link{nauc}},

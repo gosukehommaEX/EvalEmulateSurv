@@ -124,7 +124,9 @@ The median is the smallest $t$ such that $\hat{S}(t) \le 0.5$.
 The confidence interval for the median is derived from the pointwise
 confidence band: the lower bound is the smallest $t$ where the lower
 confidence band $\le 0.5$, and the upper bound is the smallest $t$ where
-the upper confidence band $\le 0.5$.
+the upper confidence band $\le 0.5$. When a curve is exactly 0.5 over an
+interval, the midpoint of the interval is used, and `NA` is returned when 0.5
+is not reached.
 
 ## Usage
 
@@ -153,12 +155,24 @@ km_os$t_max_obs
 
 ## Validation Against the `survival` Package
 
-The implementation is numerically equivalent to `survival::survfit`. The
-maximum absolute difference in survival estimates, confidence band bounds,
-and median survival time is within floating-point machine epsilon
-($\varepsilon_{\mathrm{machine}} \approx$
-`r format(.Machine$double.eps, scientific = TRUE)`), confirming numerical
-equivalence.
+The following code compares `km_est()` with `survival::survfit()` for
+group 1.
+
+```{r, eval = requireNamespace("survival", quietly = TRUE)}
+km_full <- km_est(grp1_os, grp2_os)
+sf      <- survival::survfit(survival::Surv(TIME, EVENT) ~ 1, data = grp1_os,
+                             conf.type = "log")
+sf_ev   <- summary(sf)            # event times only
+km1     <- km_full$km1[-1, ]      # drop t = 0
+q50     <- quantile(sf, probs = 0.5)
+
+c(surv    = max(abs(km1$surv - sf_ev$surv)),
+  surv_lo = max(abs(km1$surv_lo - sf_ev$lower), na.rm = TRUE),
+  surv_hi = max(abs(km1$surv_hi - sf_ev$upper), na.rm = TRUE),
+  median  = abs(km_full$desc1$median - q50$quantile[[1]]))
+```
+
+The maximum absolute differences are zero up to floating-point rounding error.
 
 ---
 
@@ -181,7 +195,8 @@ ground truth) and $\tilde{S}(t)$ is the KM estimate from the emulated IPD
 
 NAUC measures the **mean absolute vertical distance** between two KM curves
 over $[0, \tau]$. Geometrically, $\tau \times \mathrm{NAUC}$ equals the
-total grey shaded area in the KM plot produced by `kmplot()`.
+total grey shaded area in the KM plot produced by `kmplot()` (with the default
+`method_int = "exact"`).
 
 **Note:** NAUC differs from the absolute RMST difference. The RMST
 difference uses the signed integral, allowing cancellation when curves cross.
@@ -191,15 +206,32 @@ $$\mathrm{NAUC} \ge \frac{1}{\tau}
 \left|\int_0^\tau \left[\hat{S}(t) - \tilde{S}(t)\right] dt\right|
 = \frac{|\mathrm{RMST}_1(\tau) - \mathrm{RMST}_2(\tau)|}{\tau}$$
 
-### Discrete Estimator
+### Computation of the Integral
 
-Let the distinct ordered event times up to $\tau$ across both groups be
-$0 = t_{(0)} \le \cdots \le t_{(q)} \le \tau$ with
-$\delta_j = t_{(j)} - t_{(j-1)}$. The discrete estimator is:
+Let $0 = t_{(0)} < \cdots < t_{(q)} = \tau$ be 0, the distinct event times of
+both groups up to $\tau$, and $\tau$ itself, with
+$\delta_j = t_{(j)} - t_{(j-1)}$. Both KM curves are constant on
+$[t_{(j-1)}, t_{(j)})$, so the integral is the finite sum
+(`method_int = "exact"`, default)
 
 $$\widehat{\mathrm{NAUC}} =
 \frac{1}{\tau} \sum_{j=1}^{q} \delta_j
-\left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right|$$
+\left| \hat{S}(t_{(j-1)}) - \tilde{S}(t_{(j-1)}) \right|$$
+
+The discrete estimator printed in Zhao et al. (2025) evaluates the curves at
+the right end $t_{(j)}$ of each interval (`method_int = "right"`). It assigns
+the gap that opens at $t_{(j)}$ to the interval before $t_{(j)}$. The two
+versions get closer as the number of events increases, but they can differ by
+a large factor when the two curves are close to each other. In the following
+example, the curves differ by 0.5 between $t = 10$ and $t = 12$ only, so the
+area is 1 and the NAUC is $1 / 20$:
+
+```{r}
+a <- data.frame(TIME = c(10, 20), EVENT = 1)
+b <- data.frame(TIME = c(12, 20), EVENT = 1)
+c(exact = nauc(a, b, tau = 20)$aggregate$nauc_aggregate,
+  right = nauc(a, b, tau = 20, method_int = "right")$aggregate$nauc_aggregate)
+```
 
 ### Subgroup Aggregation
 
@@ -291,8 +323,7 @@ indicated by the vertical dashed line.
 ### Discrete Estimator
 
 Since both KM curves are step functions, the supremum reduces to a maximum
-over the union of event times from both groups (excluding $t = 0$ where
-both curves equal 1):
+over the union of event times from both groups:
 
 $$\widehat{KS} =
 \max_{1 \le j \le q} \left| \hat{S}(t_{(j)}) - \tilde{S}(t_{(j)}) \right|$$
@@ -308,8 +339,9 @@ KM step function of that group **carries forward the last observed survival
 probability** for all $t > 30$. This is the standard convention for KM
 curves: $\hat{S}(t)$ is defined as the last estimated value for $t$ beyond
 the last event time. As a result, the K-S distance (and NAUC) for
-$t \in (30, 40]$ is computed using this carry-forward value for group 2,
-which is handled automatically by `findInterval()` inside `km_est()`.
+$t \in (30, 40]$ is computed using this carry-forward value for group 2.
+The KM estimate is not defined by the data beyond the last censored
+observation, so a `tau` within the follow-up of both groups is preferable.
 
 ### Subgroup Aggregation
 
@@ -383,7 +415,7 @@ disproportionately greater weight to large discrepancies.
 | Aggregation of differences | Absolute value $\times$ interval length | Squared $\times$ equal weight |
 | Sensitivity to large outliers | Moderate | High (due to squaring) |
 | Truncation time | Required ($\tau$) | Full range ($t_{\max}$) |
-| Range | $[0, 1]$ | $[0, \infty)$ |
+| Range | $[0, 1]$ | $[0, 1]$ |
 
 ### Treatment of Truncation Time
 
@@ -551,9 +583,10 @@ Plain-text output (default):
 print(res)
 ```
 
-Markdown table output (useful in R Markdown / Quarto documents):
+Markdown table output, rendered with the chunk option `results = "asis"` in
+R Markdown and Quarto documents:
 
-```{r}
+```{r, results = "asis"}
 print(res, kable = TRUE, kable_format = "pipe")
 ```
 
@@ -601,31 +634,39 @@ res <- summarytable(data_group1 = d1, data_group2 = d2, ...)
 
 # Metric Benchmarks
 
-The following benchmarks from the published literature serve as reference
-values when interpreting metric results.
+The following values from the published literature serve as a reference when
+interpreting metric results.
 
-| Metric | Benchmark | Source |
-|--------|-----------|--------|
-| NAUC | $< 2.3 \times 10^{-2}$ | Zhao et al. (2025) |
-| K-S distance | No explicit threshold | -- |
-| RMSE | $0.002$--$0.009$ | Lang et al. (2025) |
+| Metric | Reported values | Source |
+|--------|-----------------|--------|
+| NAUC | 0.0075--0.023, and 0.087 in one case (simulated data) | Zhao et al. (2025), Table 6 |
+| K-S distance | 0.025--0.074 (simulated data) | Zhao et al. (2025), Table 6 |
+| RMSE | 0.002--0.009 (existing methods applied to vector-based curve data), 0 (their method) | Lang et al. (2025), Table S1 |
+| RMSE | 0.012 (automated), 0.014 (manual digitization) | Zhang et al. (2024) |
 
-Note that these benchmarks were derived from specific simulation settings and
-should be interpreted with caution. Smaller values indicate better
-reproduction of the original IPD by the emulated data.
+These values were obtained in specific simulation settings, and the metrics
+depend on the sample size, so they are not thresholds for acceptable
+emulation. The values of Zhao et al. (2025) are means over simulated data
+sets. Smaller values indicate better reproduction of the original IPD by the
+emulated data.
 
 ---
 
 # References
 
-- Zhao, Z. et al. (2025). SynthIPD: Generating synthetic individual patient
-  data from published Kaplan--Meier curves and summary statistics.
-  *arXiv:2509.16466*.
+- Zhao, Z., Ren, Z., Zhai, G., Hu, F., Ma, W., Xie, E., and Shi, Q. (2025).
+  SynthIPD: assumption-lean synthetic individual patient data generation.
+  *arXiv:2509.16466v1*.
 
-- Lang, et al. (2025). RESOLVE-IPD: Reconstruction of Survival data with
-  Latent Outcomes from published Evidence for Individual Patient Data
-  meta-analysis.
-  *arXiv:2511.01785*.
+- Lang, L., Zhao, Y., Gao, Q., and Xu, Y. (2025). RESOLVE-IPD: High-Fidelity
+  Individual Patient Data Reconstruction and Uncertainty-Aware Subgroup
+  Meta-Analysis. *arXiv:2511.01785*. Published version: *JCO Precision
+  Oncology* (2026), 10(11), e2600267.
+  [doi:10.1200/PO-26-00267](https://doi.org/10.1200/PO-26-00267)
+
+- Zhang, J. Z., Rios, J. D., Pechlivanoglou, T., et al. (2024). SurvdigitizeR:
+  an algorithm for automated survival curve digitization. *BMC Medical
+  Research Methodology*, 24, 147.
 
 - Kaplan, E. L. and Meier, P. (1958). Nonparametric estimation from
   incomplete observations. *Journal of the American Statistical Association*,
